@@ -148,6 +148,7 @@ kbd{font:11px/1.4 "Cascadia Mono",Consolas,monospace;border:1px solid #46434f;bo
 @media(max-width:355px){.page-title{grid-template-columns:1fr}.page-title .actions{justify-content:flex-start}}
 .quick-palette{display:none;position:absolute;top:8px;right:8px;align-items:center;gap:6px;background:#171923e6;border:1px solid #6c647f;border-radius:5px;padding:4px 7px;font-size:11px;color:#dcd6eb;line-height:1.3}
 .quick-palette select{color:var(--text);padding:2px 3px;background:#292734;border:0;border-radius:3px;font-size:12px}
+.lineage-row{display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--border);padding:9px 0}.lineage-row img{width:66px;height:40px;object-fit:cover;image-rendering:pixelated;border-radius:4px}.lineage-row .button{margin-left:auto}
 .world-panel:fullscreen .quick-palette,.world-panel.full-window .quick-palette{display:flex}
 @media(orientation:landscape) and (max-height:520px) and (min-width:580px){
   .site-head{height:34px}.head-inner,.app{padding-left:10px;padding-right:10px}.brand img{width:24px;height:24px}.brand strong{font-size:17px}.brand span{display:none}.main-nav{height:34px}.head-inner{gap:25px}.main-nav button{font-size:11px}.main-nav button svg,.head-actions svg.icon{width:14px;height:14px}

@@ -332,6 +332,7 @@
       const snapshot=worldSnapshot(),thumb=canvas.toDataURL('image/png');
       const owner=world;const id=await MatterSeeds.store(snapshot,thumb);
       if(world===owner)world.parent=id;
+      if(view==='worlds')await worldsPage();
       tone(605);toast('世界种子已保存在此浏览器');
     }catch(e){toast('保存失败，请在世界种子页导出当前世界。');}
     finally{saving=false;$('save-world').disabled=false;}
@@ -351,7 +352,7 @@
       $('save-grid').innerHTML=records.length?records.map(r=>{
         const s=r.seed,info=statsFrom(s),name=modeInfo(s.mode)?.name||'';
         const action=(act,caption,glyph)=>'<button class="button" data-save-action="'+act+'" data-record="'+escape(r.id)+'" aria-label="'+caption+'">'+icon(glyph)+caption+'</button>';
-        return '<article class="world-card"><img src="'+escape(r.thumbnail)+'" alt="'+escape(s.name)+'的存档画面"><div class="world-card-body"><h3>'+escape(s.name)+'</h3><p>'+escape(name)+' · '+recordTime(r.created)+' · 第 '+info.time+' 步</p><p>种子 '+s.seed+' · 反应 '+info.book+' · 生命 '+info.life+(s.parent?' · 分支存档':'')+'</p><div class="world-card-actions">'+action('load','载入','play')+action('branch','分支','layers')+action('download','导出','download')+action('delete','删除','trash-2')+'</div></div></article>';
+        return '<article class="world-card"><img src="'+escape(r.thumbnail)+'" alt="'+escape(s.name)+'的存档画面"><div class="world-card-body"><h3>'+escape(s.name)+'</h3><p>'+escape(name)+' · '+recordTime(r.created)+' · 第 '+info.time+' 步</p><p>种子 '+s.seed+' · 反应 '+info.book+' · 生命 '+info.life+'</p><div class="world-card-actions">'+action('load','载入','play')+action('branch','分支','layers')+action('lineage','历史','clock')+action('download','导出','download')+action('delete','删除','trash-2')+'</div></div></article>';
       }).join(''):'<div class="empty-state">还没有存档。<br>在工作台点击「保存种子」，或导入一份世界文件。</div>';
     }catch{if(view==='worlds')$('save-grid').innerHTML='<div class="empty-state">本地存储暂不可用。你仍可导出当前世界文件。</div>';}
   }
@@ -368,7 +369,18 @@
   }
   function recordAction(act,id){
     const record=records.find(r=>r.id===id);if(!record)return;
-    if(act==='download'){MatterSeeds.download(record.seed);return;}
+    if(act==='download'){MatterSeeds.download({...record.seed,checkpoint:record.seed.checkpoint||record.id});return;}
+    if(act==='lineage'){
+      const lineage=[], visited=new Set();
+      const checkpoints=new Map(records.map(r=>[r.seed.checkpoint||r.id,r]));
+      let cursor=record;
+      while(cursor&&!visited.has(cursor.id)){
+        visited.add(cursor.id);lineage.push(cursor);cursor=checkpoints.get(cursor.seed.parent);
+      }
+      const list=lineage.map(r=>'<div class="lineage-row"><img alt="" src="'+escape(r.thumbnail)+'"><div><strong>'+escape(r.seed.name)+'</strong><p>第 '+r.seed.engine.tick+' 步 · '+recordTime(r.created)+'</p></div><button class="button" data-save-action="branch" data-record="'+escape(r.id)+'">在此分支</button></div>').join('');
+      const missing=lineage.at(-1).seed.parent&&!cursor?'<p>更早的存档未保存在此浏览器。导入对应种子文件后可连接历史。</p>':'';
+      showDialog('世界历史',list+missing);return;
+    }
     if(act==='delete'){
       showDialog('删除本地存档','<p>删除「'+escape(record.seed.name)+'」在 '+recordTime(record.created)+' 的存档。已导出的文件和其他分支会保留。</p><div class="dialog-actions">'+button('cancel-delete','取消','x')+button('confirm-delete','删除存档','trash-2')+'</div>');
       $('cancel-delete').onclick=()=>dialog.close();
@@ -380,7 +392,7 @@
     showDialog(action,'<p>将「'+escape(record.seed.name)+'」恢复到第 '+record.seed.engine.tick+' 步。当前画布会被替换，恢复后处于暂停状态。</p><div class="dialog-actions">'+button('cancel-load','取消','x')+button('confirm-load',action,'play','primary')+'</div>');
     $('cancel-load').onclick=()=>dialog.close();
     $('confirm-load').onclick=()=>{
-      try{loadSeed(record.seed,record.id,act==='branch');dialog.close();showView('sandbox');renderLibrary();toast(act==='branch'?'平行分支已创建，保存后可与原存档对比':'种子已恢复');}
+      try{loadSeed(record.seed,record.seed.checkpoint||record.id,act==='branch');dialog.close();showView('sandbox');renderLibrary();toast(act==='branch'?'平行分支已创建，保存后可与原存档对比':'种子已恢复');}
       catch(e){toast(e.message||'存档无法恢复');}
     };
   }
@@ -392,7 +404,7 @@
       const {sim,sys}=prepare(data);
       const thumb=document.createElement('canvas');thumb.width=416;thumb.height=232;compose(sim,sys,thumb);
       // Persist canonical fields only. A local copy never trusts supplied thumbnails or IDs.
-      const clean={format:MatterSeeds.FORMAT,version:1,name:data.name,biome:data.biome,seed:data.seed,mode:data.mode,parent:data.parent||null,
+      const clean={format:MatterSeeds.FORMAT,version:1,name:data.name,biome:data.biome,seed:data.seed,mode:data.mode,parent:data.parent||null,checkpoint:data.checkpoint||null,
         engine:sim.snapshot(),systems:sys.snapshot(),discoveries:[...new Set(data.discoveries)],mission:data.mission?{id:data.mission.id,stage:data.mission.stage}:null,completed:[...new Set(data.completed)]};
       await MatterSeeds.store(clean,thumb.toDataURL());await worldsPage();toast('世界种子已导入');
     }catch(err){toast('导入失败 · '+(err instanceof SyntaxError?'JSON 格式无效':err.message));}

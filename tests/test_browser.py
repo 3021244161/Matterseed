@@ -177,6 +177,9 @@ class BrowserAcceptance(unittest.TestCase):
         self.navigate("sandbox");self.click("#rules");self.pg.select_option("#weather","snow");self.click("#apply-rules")
         self.click("#step");self.click("#save-world")
         self.navigate("worlds");expect(self.pg.locator(".world-card")).to_have_count(2)
+        self.click('[data-save-action="lineage"]')
+        expect(self.pg.locator(".lineage-row")).to_have_count(2)
+        self.click("#dialog-close")
         self.click("#compare");expect(self.pg.locator("#compare-view-a")).to_contain_text("降雪")
         expect(self.pg.locator("#compare-view-b")).to_contain_text("降雨");self.click("#dialog-close")
         self.pg.reload();expect(self.pg.locator(".world-card")).to_have_count(2)
@@ -185,6 +188,10 @@ class BrowserAcceptance(unittest.TestCase):
         broken={**original,"engine":{**original["engine"],"data":"AAAA"}}
         self.pg.set_input_files("#import-file", {"name":"bad.json","mimeType":"application/json","buffer":json.dumps(broken).encode()})
         expect(self.pg.locator("#toast")).to_contain_text("导入失败")
+        expect(self.pg.locator(".world-card")).to_have_count(3)
+        edited={**original,"name":"Damaged but structurally valid"}
+        self.pg.set_input_files("#import-file", {"name":"edited.json","mimeType":"application/json","buffer":json.dumps(edited).encode()})
+        expect(self.pg.locator("#toast")).to_contain_text("校验失败")
         expect(self.pg.locator(".world-card")).to_have_count(3)
         self.click('[data-save-action="delete"]');self.click("#confirm-delete")
         expect(self.pg.locator(".world-card")).to_have_count(2)
@@ -256,3 +263,34 @@ class BrowserAcceptance(unittest.TestCase):
             self.click("#step")
         resumed=self.snapshot()
         self.assertIn(106,decode_cells(resumed["engine"]))
+    def test_08_parallel_history_reconnects_after_portable_import(self):
+        self.new("sandbox","empty","Origin")
+        self.click("#save-world");self.navigate("worlds")
+        expect(self.pg.locator(".world-card")).to_have_count(1)
+        def export_checkpoint():
+            with self.pg.expect_download() as out:
+                self.click('[data-save-action="download"]')
+            return json.loads(Path(out.value.path()).read_text(encoding="utf8"))
+        parent=export_checkpoint()
+        self.click('[data-save-action="branch"]');self.click("#confirm-load")
+        self.point(100,44);self.click("#step");self.click("#save-world");self.navigate("worlds")
+        expect(self.pg.locator(".world-card")).to_have_count(2)
+        child=export_checkpoint()
+        self.assertEqual(child["parent"],parent["checkpoint"])
+        second=self.browser.new_context()
+        # Exercise the per-checkpoint localStorage fallback on another browser profile.
+        second.add_init_script("Object.defineProperty(window, 'indexedDB', {get(){throw new Error('unavailable')}})")
+        try:
+            tab=second.new_page();tab.goto(self.url+"#worlds")
+            for count,seed in enumerate([child,parent],start=1):
+                tab.set_input_files("#import-file",{"name":"world.json","mimeType":"application/json","buffer":json.dumps(seed,sort_keys=True,indent=1).encode()})
+                expect(tab.locator(".world-card")).to_have_count(count)
+            tab.reload()
+            card=tab.locator(".world-card").filter(has_text=child["name"])
+            card.locator('[data-save-action="lineage"]').click()
+            expect(tab.locator(".lineage-row")).to_have_count(2)
+            tab.locator(".lineage-row").last.locator("button").click()
+            tab.locator("#confirm-load").click()
+            expect(tab.locator("#world-name")).to_contain_text("Origin")
+        finally:
+            second.close()
