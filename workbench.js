@@ -1,496 +1,1592 @@
 (() => {
   'use strict';
-  const $ = id => document.getElementById(id);
-  const escape = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const icon = name => '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'+(MatterIcons[name] || '')+'</svg>';
-  const img = (id, cls='sprite') => '<img class="'+cls+'" src="'+MatterArt.sprite(id)+'" alt="" draggable="false">';
-  const button = (id, text, glyph, cls='') => '<button class="button '+cls+'" id="'+id+'">'+(glyph?icon(glyph):'')+text+'</button>';
-  const choices = (entries,value) => entries.map(([id,name])=>'<option value="'+escape(id)+'"'+(String(id)===String(value)?' selected':'')+'>'+escape(name)+'</option>').join('');
+  const $ = (id) => document.getElementById(id);
+  const escape = (value) =>
+    String(value).replace(
+      /[&<>"']/g,
+      (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+    );
+  const icon = (name) =>
+    '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">' + (MatterIcons[name] || '') + '</svg>';
+  const img = (id, cls = 'sprite') =>
+    '<img class="' + cls + '" src="' + MatterArt.sprite(id) + '" alt="" draggable="false">';
+  const button = (id, text, glyph, cls = '') =>
+    '<button class="button ' + cls + '" id="' + id + '">' + (glyph ? icon(glyph) : '') + text + '</button>';
+  const choices = (entries, value) =>
+    entries
+      .map(
+        ([id, name]) =>
+          '<option value="' +
+          escape(id) +
+          '"' +
+          (String(id) === String(value) ? ' selected' : '') +
+          '>' +
+          escape(name) +
+          '</option>',
+      )
+      .join('');
   const elements = MatterSim.elements;
-  const recipes = new Map(MatterSim.recipes.map(r => [r.id,r]));
-  const modeInfo = id => MatterSystems.modes.find(m => m.id === id);
+  const recipes = new Map(MatterSim.recipes.map((r) => [r.id, r]));
+  const modeInfo = (id) => MatterSystems.modes.find((m) => m.id === id);
   const toolDefs = [
-    ['brush','绘制','edit-2','B'],['erase','擦除','delete','E'],['sample','取样','crosshair','I'],
-    ['heat','加热','sun','H'],['cool','冷却','droplet','C']
+    ['brush', '绘制', 'edit-2', 'B'],
+    ['erase', '擦除', 'delete', 'E'],
+    ['sample', '取样', 'crosshair', 'I'],
+    ['heat', '加热', 'sun', 'H'],
+    ['cool', '冷却', 'droplet', 'C'],
   ];
   const tasks = [
-    {id:'garden',name:'让荒土开花',kind:'生态循环',sprite:38,tint:'#354538',steps:['soilcycle','bloom','reseed'],picks:[41,7,2]},
-    {id:'forge',name:'熔岩的两种结局',kind:'地质反应',sprite:9,tint:'#52382e',steps:['quench','vitrify'],picks:[9,1]},
-    {id:'watercycle',name:'追踪一滴水',kind:'气候实验',sprite:47,tint:'#314454',steps:['boil','cloud','rainfall'],picks:[2,12,48]}
+    {
+      id: 'garden',
+      name: '让荒土开花',
+      kind: '生态循环',
+      sprite: 38,
+      tint: '#354538',
+      steps: ['soilcycle', 'bloom', 'reseed'],
+      picks: [41, 7, 2],
+    },
+    {
+      id: 'forge',
+      name: '熔岩的两种结局',
+      kind: '地质反应',
+      sprite: 9,
+      tint: '#52382e',
+      steps: ['quench', 'vitrify'],
+      picks: [9, 1],
+    },
+    {
+      id: 'watercycle',
+      name: '追踪一滴水',
+      kind: '气候实验',
+      sprite: 47,
+      tint: '#314454',
+      steps: ['boil', 'cloud', 'rainfall'],
+      picks: [2, 12, 48],
+    },
   ];
-  const groupTools = {generator:'zap',wire:'activity',pump:'droplet',heater:'sun',grazer:'feather',pollinator:'wind',resident:'navigation'};
-  const defaultSeeds = {valley:512,hanging:1729,frost:985,volcanic:738,empty:512};
-  const canvas = $('world'), dialog = $('dialog');
-  let engine, session, world, view='sandbox', selected=1, selectedItem=null, activeTool='brush';
-  let radius=5, playing=true, speed=1, category='全部', query='', libraryTab='materials';
-  let sound=false, audioContext, activeMission=null, completed=[], localDiscoveries=new Set();
-  let journalFilter='all', journalQuery='', records=[], bankVersion=0, toastTimeout, endedNotice='';
-  let point=null, gesture=null, lastDrop=0, accumulator=0, lastFrame=0, statsAt=0, lastLabel='';
-  const history=[], redo=[];
-  const fit = (n,low,high) => Math.max(low,Math.min(high,n));
-  function personalBook(){
-    try {return new Set(JSON.parse(localStorage.getItem('matterseed.book.v1')||'[]').filter(id=>recipes.has(id)));} catch {return new Set();}
+  const groupTools = {
+    generator: 'zap',
+    wire: 'activity',
+    pump: 'droplet',
+    heater: 'sun',
+    grazer: 'feather',
+    pollinator: 'wind',
+    resident: 'navigation',
+  };
+  const defaultSeeds = { valley: 512, hanging: 1729, frost: 985, volcanic: 738, empty: 512 };
+  const canvas = $('world'),
+    dialog = $('dialog');
+  let engine,
+    session,
+    world,
+    view = 'sandbox',
+    selected = 1,
+    selectedItem = null,
+    activeTool = 'brush';
+  let radius = 5,
+    playing = true,
+    speed = 1,
+    category = '全部',
+    query = '',
+    libraryTab = 'materials';
+  let sound = false,
+    audioContext,
+    activeMission = null,
+    completed = [],
+    localDiscoveries = new Set();
+  let journalFilter = 'all',
+    journalQuery = '',
+    records = [],
+    bankVersion = 0,
+    toastTimeout,
+    endedNotice = '';
+  let point = null,
+    gesture = null,
+    lastDrop = 0,
+    accumulator = 0,
+    lastFrame = 0,
+    statsAt = 0,
+    lastLabel = '';
+  const history = [],
+    redo = [];
+  const fit = (n, low, high) => Math.max(low, Math.min(high, n));
+  function personalBook() {
+    try {
+      return new Set(
+        JSON.parse(localStorage.getItem('matterseed.book.v1') || '[]').filter((id) => recipes.has(id)),
+      );
+    } catch {
+      return new Set();
+    }
   }
-  const personal=personalBook();
-  function persistBook(){
-    try{localStorage.setItem('matterseed.book.v1',JSON.stringify([...personal]));}catch{/* World seeds also preserve discoveries. */}
+  const personal = personalBook();
+  function persistBook() {
+    try {
+      localStorage.setItem('matterseed.book.v1', JSON.stringify([...personal]));
+    } catch {
+      /* World seeds also preserve discoveries. */
+    }
   }
-  function tone(freq=440){
+  function tone(freq = 440) {
     if (!sound) return;
-    try{
-      audioContext ||= new (window.AudioContext||window.webkitAudioContext)();
-      if(audioContext.state==='suspended') audioContext.resume().catch(()=>{});
-      const osc=audioContext.createOscillator(), level=audioContext.createGain();
-      const t=audioContext.currentTime;
-      osc.type='sine';osc.frequency.setValueAtTime(freq,t);osc.frequency.exponentialRampToValueAtTime(freq*.8,t+.09);
-      level.gain.setValueAtTime(.035,t);level.gain.exponentialRampToValueAtTime(.001,t+.1);
-      osc.connect(level).connect(audioContext.destination);osc.start(t);osc.stop(t+.11);
-    }catch{/* Some browsers disable audio output. */}
+    try {
+      audioContext ||= new (window.AudioContext || window.webkitAudioContext)();
+      if (audioContext.state === 'suspended') audioContext.resume().catch(() => {});
+      const osc = audioContext.createOscillator(),
+        level = audioContext.createGain();
+      const t = audioContext.currentTime;
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.8, t + 0.09);
+      level.gain.setValueAtTime(0.035, t);
+      level.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+      osc.connect(level).connect(audioContext.destination);
+      osc.start(t);
+      osc.stop(t + 0.11);
+    } catch {
+      /* Some browsers disable audio output. */
+    }
   }
-  function toast(message){
-    $('toast').textContent=message;$('toast').classList.add('show');clearTimeout(toastTimeout);
-    toastTimeout=setTimeout(()=>$('toast').classList.remove('show'),2650);
+  function toast(message) {
+    $('toast').textContent = message;
+    $('toast').classList.add('show');
+    clearTimeout(toastTimeout);
+    toastTimeout = setTimeout(() => $('toast').classList.remove('show'), 2650);
   }
-  function showDialog(title,html,wide=false){
-    dialog.classList.toggle('wide',wide);
-    $('dialog-content').innerHTML='<div class="dialog-inner"><div class="dialog-top"><h2 id="dialog-title">'+escape(title)+'</h2><button class="icon-button" aria-label="关闭" id="dialog-close">'+icon('x')+'</button></div>'+html+'</div>';
-    $('dialog-close').onclick=()=>dialog.close();
+  function showDialog(title, html, wide = false) {
+    dialog.classList.toggle('wide', wide);
+    $('dialog-content').innerHTML =
+      '<div class="dialog-inner"><div class="dialog-top"><h2 id="dialog-title">' +
+      escape(title) +
+      '</h2><button class="icon-button" aria-label="关闭" id="dialog-close">' +
+      icon('x') +
+      '</button></div>' +
+      html +
+      '</div>';
+    $('dialog-close').onclick = () => dialog.close();
     if (!dialog.open) dialog.showModal();
   }
-  dialog.addEventListener('click',e=>{if(e.target===dialog)dialog.close();});
-  dialog.addEventListener('close',()=>{lastFrame=0;accumulator=0;});
+  dialog.addEventListener('click', (e) => {
+    if (e.target === dialog) dialog.close();
+  });
+  dialog.addEventListener('close', () => {
+    lastFrame = 0;
+    accumulator = 0;
+  });
   function discover(id) {
-    if(!recipes.has(id))return;
+    if (!recipes.has(id)) return;
     localDiscoveries.add(id);
     session?.observe(id);
-    const fresh=!personal.has(id);
-    if(fresh){personal.add(id);persistBook();}
-    if(activeMission){
-      const task=tasks.find(t=>t.id===activeMission.id);
-      if(task?.steps[activeMission.stage]===id){
+    const fresh = !personal.has(id);
+    if (fresh) {
+      personal.add(id);
+      persistBook();
+    }
+    if (activeMission) {
+      const task = tasks.find((t) => t.id === activeMission.id);
+      if (task?.steps[activeMission.stage] === id) {
         activeMission.stage++;
-        if(activeMission.stage===task.steps.length){
-          if(!completed.includes(task.id))completed.push(task.id);
-          activeMission=null;tone(760);toast('实验完成 · '+task.name);
-        }else{tone(615);toast('实验进展 · '+recipes.get(id).name);}
-        updateHUD();return;
+        if (activeMission.stage === task.steps.length) {
+          if (!completed.includes(task.id)) completed.push(task.id);
+          activeMission = null;
+          tone(760);
+          toast('实验完成 · ' + task.name);
+        } else {
+          tone(615);
+          toast('实验进展 · ' + recipes.get(id).name);
+        }
+        updateHUD();
+        return;
       }
     }
-    if(fresh){tone(550);toast('发现新反应 · '+recipes.get(id).name);}
+    if (fresh) {
+      tone(550);
+      toast('发现新反应 · ' + recipes.get(id).name);
+    }
   }
-  function createWorld(biome,seed,mode,name) {
-    const scene=MatterLandscape.generate(biome,416,232,seed);
-    engine=new MatterSim.Engine(document.createElement('canvas'),scene,discover);
-    session=new MatterSystems.Session(engine,mode,seed);
-    world={name,biome,seed,mode,parent:null};
-    activeMission=null;completed=[];localDiscoveries=new Set();playing=true;speed=1;
-    history.length=redo.length=0;$('undo').disabled=true;lastFrame=accumulator=0;endedNotice='';
-    $('world-name').textContent=name;
-    refreshPlayback();updateHUD();draw();
+  function createWorld(biome, seed, mode, name) {
+    const scene = MatterLandscape.generate(biome, 416, 232, seed);
+    engine = new MatterSim.Engine(document.createElement('canvas'), scene, discover);
+    session = new MatterSystems.Session(engine, mode, seed);
+    world = { name, biome, seed, mode, parent: null };
+    activeMission = null;
+    completed = [];
+    localDiscoveries = new Set();
+    playing = true;
+    speed = 1;
+    history.length = redo.length = 0;
+    $('undo').disabled = true;
+    lastFrame = accumulator = 0;
+    endedNotice = '';
+    $('world-name').textContent = name;
+    refreshPlayback();
+    updateHUD();
+    draw();
   }
-  function compose(sim,sys,target){
+  function compose(sim, sys, target) {
     sim.render();
-    const ctx=target.getContext('2d',{alpha:false});
-    ctx.imageSmoothingEnabled=false;ctx.drawImage(sim.canvas,0,0);sys.draw(ctx);
+    const ctx = target.getContext('2d', { alpha: false });
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(sim.canvas, 0, 0);
+    sys.draw(ctx);
   }
-  function draw(){compose(engine,session,canvas);}
-  function stepWorld(){engine.step();session.step();}
-  function worldSnapshot(){
-    return {format:MatterSeeds.FORMAT,version:1,...world,engine:engine.snapshot(),systems:session.snapshot(),
-      discoveries:[...localDiscoveries],mission:activeMission?{...activeMission}:null,completed:[...completed]};
+  function draw() {
+    compose(engine, session, canvas);
+  }
+  function stepWorld() {
+    engine.step();
+    session.step();
+  }
+  function worldSnapshot() {
+    return {
+      format: MatterSeeds.FORMAT,
+      version: 1,
+      ...world,
+      engine: engine.snapshot(),
+      systems: session.snapshot(),
+      discoveries: [...localDiscoveries],
+      mission: activeMission ? { ...activeMission } : null,
+      completed: [...completed],
+    };
   }
   // Validate and hydrate on a detached canvas before replacing the running session.
   function prepare(seed) {
     MatterSeeds.validate(seed);
-    const mission=seed.mission && tasks.find(t=>t.id===seed.mission.id);
-    if(seed.mission && (!mission || seed.mission.stage>=mission.steps.length) || seed.completed.some(id=>!tasks.some(t=>t.id===id)))throw new Error('实验进度无效');
-    const scratch=document.createElement('canvas');
-    const scene=MatterLandscape.generate(seed.biome,416,232,seed.seed);
-    const sim=new MatterSim.Engine(scratch,scene);
+    const mission = seed.mission && tasks.find((t) => t.id === seed.mission.id);
+    if (
+      (seed.mission && (!mission || seed.mission.stage >= mission.steps.length)) ||
+      seed.completed.some((id) => !tasks.some((t) => t.id === id))
+    )
+      throw new Error('实验进度无效');
+    const scratch = document.createElement('canvas');
+    const scene = MatterLandscape.generate(seed.biome, 416, 232, seed.seed);
+    const sim = new MatterSim.Engine(scratch, scene);
     sim.restore(seed.engine);
-    const sys=new MatterSystems.Session(sim,seed.mode,seed.seed,{initialize:false});
+    const sys = new MatterSystems.Session(sim, seed.mode, seed.seed, { initialize: false });
     sys.restore(seed.systems);
-    return {sim,sys};
+    return { sim, sys };
   }
-  function loadSeed(seed,parent,asBranch=false){
-    const {sim,sys}=prepare(seed);
-    sim.onDiscover=discover;
-    engine=sim;session=sys;
-    world={name:asBranch?(seed.name.slice(0,41)+' · 分支'):seed.name,mode:seed.mode,biome:seed.biome,seed:seed.seed,parent:parent||seed.parent||null};
-    localDiscoveries=new Set(seed.discoveries);for(const key of localDiscoveries)personal.add(key);persistBook();
-    completed=[...seed.completed];activeMission=seed.mission?{...seed.mission}:null;
-    playing=false;speed=1;history.length=redo.length=0;$('undo').disabled=true;endedNotice='';lastFrame=accumulator=0;
-    $('world-name').textContent=world.name;refreshPlayback();updateHUD();draw();
-  }
-  function remember(){
-    if(history.length>=6)history.shift();
-    history.push({engine:engine.snapshot(),systems:session.snapshot(),mission:activeMission?{...activeMission}:null,completed:[...completed],discovered:[...localDiscoveries]});
-    redo.length=0;$('undo').disabled=false;
-  }
-  function undo(forward=false){
-    const source=forward?redo:history,dest=forward?history:redo;
-    if(!source.length){toast(forward?'没有可重做的操作':'没有可撤销的操作');return;}
-    dest.push({engine:engine.snapshot(),systems:session.snapshot(),mission:activeMission?{...activeMission}:null,completed:[...completed],discovered:[...localDiscoveries]});
-    const previous=source.pop();engine.restore(previous.engine);session.restore(previous.systems);
-    activeMission=previous.mission;completed=previous.completed;localDiscoveries=new Set(previous.discovered);
-    $('undo').disabled=!history.length;updateHUD();draw();toast(forward?'已重做':'已撤销');
-  }
-  function refreshPlayback(){
-    $('play').innerHTML=icon(playing?'pause':'play');
-    $('play').setAttribute('aria-label',playing?'暂停模拟':'继续模拟');
-    $('play').title=playing?'暂停（空格）':'继续（空格）';
-    $('run-state').classList.toggle('paused',!playing);$('run-state').innerHTML='<b></b>'+(playing?'运行中':'已暂停');
-    $('speed').textContent=speed+'×';lastFrame=accumulator=0;
-  }
-  function updateHUD(){
-    const task=activeMission&&tasks.find(t=>t.id===activeMission.id);
-    const budget=world?.mode==='survival'?' · 余量 '+session.stats().budget:'';
-    const modeName=modeInfo(world?.mode)?.name||'';
-    const text=task?task.name+' · '+(activeMission.stage+1)+'/'+task.steps.length+' '+recipes.get(task.steps[activeMission.stage]).name:world?.mode!=='sandbox'?modeName+budget:'';
-    const hud=$('mission-hud');hud.hidden=!text;
-    if(text!==lastLabel){hud.innerHTML=icon('target')+escape(text);lastLabel=text;}
-  }
-  function setSize(value){radius=fit(Math.round(value),1,20);$('brush-size').value=radius;$('brush-value').textContent=radius+' px';updateCursor();}
-  function updateCursor(){
-    const el=$('brush-cursor');if(!point || view!=='sandbox'){el.style.display='none';return;}
-    const rect=canvas.getBoundingClientRect(), diameter=(selectedItem?7:activeTool==='sample'?2:radius*2)*rect.width/416;
-    el.style.cssText='display:block;left:'+((point.x+.5)/416*100)+'%;top:'+((point.y+.5)/232*100)+'%;width:'+Math.max(5,diameter)+'px;height:'+Math.max(5,diameter)+'px';
-    $('world-coords').textContent='X '+String(point.x).padStart(3,'0')+'  Y '+String(point.y).padStart(3,'0');
-  }
-  function locationOf(event){
-    const r=canvas.getBoundingClientRect();return{x:fit(Math.floor((event.clientX-r.left)/r.width*416),0,415),y:fit(Math.floor((event.clientY-r.top)/r.height*232),0,231)};
-  }
-  function deposit(p,tool,report=false){
-    if(tool==='sample'){
-      const id=engine.sample(p.x,p.y);
-      if(id){selectMaterial(id,true);}else if(report)toast('此处是空气');
-      return;
-    }
-    if(tool==='brush' && selectedItem){
-      const result=session.place(selectedItem,p.x,p.y);
-      if(report && !result.ok)toast(result.message);
-      return;
-    }
-    if(tool==='erase')session.remove(p.x,p.y);
-    const result=session.paint(p.x,p.y,radius,selected,tool);
-    if(report && !result.ok)toast(result.message);
-  }
-  canvas.addEventListener('contextmenu',e=>e.preventDefault());
-  canvas.addEventListener('pointerdown',e=>{
-    if(gesture||![0,1,2].includes(e.button))return;
-    e.preventDefault();canvas.focus({preventScroll:true});canvas.setPointerCapture(e.pointerId);
-    point=locationOf(e);const tool=e.button===2?'erase':e.button===1?'sample':activeTool;
-    if(tool!=='sample')remember();
-    gesture={id:e.pointerId,last:point,tool,discrete:tool==='sample'||(tool==='brush'&&!!selectedItem&&selectedItem!=='wire')};
-    deposit(point,tool,true);tone(220+selected*2);lastDrop=performance.now();draw();updateCursor();updateHUD();
-  });
-  canvas.addEventListener('pointermove',e=>{
-    if(gesture&&gesture.id!==e.pointerId)return;
-    point=locationOf(e);updateCursor();
-    if(!gesture||gesture.discrete)return;
-    const prior=gesture.last, dx=point.x-prior.x,dy=point.y-prior.y;
-    const n=Math.ceil(Math.hypot(dx,dy)/Math.max(1,radius*.65));
-    for(let k=1;k<=n;k++)deposit({x:Math.round(prior.x+dx*k/n),y:Math.round(prior.y+dy*k/n)},gesture.tool);
-    gesture.last=point;lastDrop=performance.now();draw();
-  });
-  const endGesture=e=>{if(gesture?.id===e.pointerId)gesture=null;if(e.pointerType!=='mouse'){point=null;updateCursor();}};
-  canvas.addEventListener('pointerup',endGesture);canvas.addEventListener('pointercancel',endGesture);canvas.addEventListener('lostpointercapture',endGesture);
-  canvas.addEventListener('pointerleave',()=>{if(!gesture){point=null;updateCursor();$('world-coords').textContent='416 × 232';}});
-  canvas.addEventListener('wheel',e=>{e.preventDefault();setSize(radius+Math.sign(-e.deltaY));},{passive:false});
-  function frame(now){
-    if(view==='sandbox'&&!dialog.open&&!document.hidden){
-      const delta=lastFrame?Math.min(110,now-lastFrame):0;lastFrame=now;let changed=false;
-      if(playing){
-        accumulator+=delta*speed;
-        for(let n=0;accumulator>=1000/30&&n<7;n++){stepWorld();accumulator-=1000/30;changed=true;}
-      }
-      if(gesture&&!gesture.discrete&&now-lastDrop>85){deposit(gesture.last,gesture.tool);lastDrop=now;changed=true;}
-      if(changed)draw();
-      if(now-statsAt>650){updateHUD();statsAt=now;
-        if(world.mode!=='sandbox'){
-          const goals=session.progress();const key=world.mode+'-'+world.seed;
-          if(goals.length&&goals.every(g=>g.complete)&&endedNotice!==key){endedNotice=key;toast(modeInfo(world.mode).name+' · 本局目标达成');}
-        }
-      }
-    }else{lastFrame=accumulator=0;}
-    requestAnimationFrame(frame);
-  }
-  function renderTools(){
-    $('tools').innerHTML=toolDefs.map(([key,label,glyph,hotkey])=>'<button class="tool '+(activeTool===key?'active':'')+'" data-tool="'+key+'" aria-pressed="'+(activeTool===key)+'" aria-label="'+label+'" title="'+label+'（'+hotkey+'）">'+icon(glyph)+'<span>'+label+'</span></button>').join('');
-  }
-  function selectMaterial(id,fromSample=false){
-    const element=elements[id];if(!element||!id)return;
-    selected=id;selectedItem=null;activeTool='brush';libraryTab='materials';
-    if(fromSample){query='';category='全部';$('search-input').value='';}
-    renderTools();renderLibrary();
-    if(fromSample)$('materials').querySelector('[data-material="'+id+'"]')?.scrollIntoView({block:'nearest',behavior:'instant'});
-  }
-  function renderLibrary(){
-    const isMaterials=libraryTab==='materials';
-    $('library-tabs').innerHTML=[['materials','物质'],['devices','工程与生命']].map(([key,name])=>'<button class="'+(libraryTab===key?'active':'')+'" data-library="'+key+'" aria-pressed="'+(libraryTab===key)+'">'+name+'</button>').join('');
-    $('material-count').textContent=elements.length-1;
-    $('search-toggle').hidden=!isMaterials;
-    if(!isMaterials)$('element-search').hidden=true;
-    const allCats=['全部',...new Set(elements.slice(1).map(m=>m.category))];
-    $('filters').hidden=!isMaterials;
-    $('filters').innerHTML=allCats.map(cat=>'<button class="'+(category===cat?'active':'')+'" data-category="'+escape(cat)+'" aria-pressed="'+(category===cat)+'">'+escape(cat)+'</button>').join('');
-    if(isMaterials){
-      const label=query.trim().toLowerCase();
-      const list=elements.slice(1).filter(m=>(category==='全部'||m.category===category)&&(!label||(m.name+' '+m.english).toLowerCase().includes(label)));
-      $('materials').className='material-grid';
-      $('materials').innerHTML=list.length?list.map(m=>'<button data-material="'+m.id+'" class="material '+(selected===m.id&&!selectedItem?'active':'')+'" aria-label="'+escape(m.name)+'" title="'+escape(m.name+' · '+m.state)+'" aria-pressed="'+(selected===m.id&&!selectedItem)+'">'+img(m.id)+'<span>'+escape(m.name)+'</span></button>').join(''):'<div class="empty-state">没有找到匹配的元素</div>';
-    }else{
-      $('materials').className='tool-box-grid';
-      $('materials').innerHTML=MatterSystems.items.map(it=>'<button data-item="'+it.id+'" class="device-item '+(selectedItem===it.id?'active':'')+'">'+icon(groupTools[it.id])+'<span>'+it.name+'<small>'+it.group+(world.mode==='survival'?' · '+it.cost+' 点':'')+'</small></span></button>').join('');
-    }
-    const it=MatterSystems.items.find(it=>it.id===selectedItem), m=elements[selected];
-    $('quick-pick').value=selectedItem?'item-'+selectedItem:String(selected);
-    $('selection').innerHTML=it?'<div class="selection-tool">'+icon(groupTools[it.id])+'</div><div><div class="selection-head"><strong>'+it.name+'</strong><span class="kind">'+it.group+'</span></div><p>'+it.description+'</p></div>':img(m.id)+'<div><div class="selection-head"><strong>'+m.name+'</strong><small>'+escape(m.english)+'</small><span class="kind">'+m.state+'</span></div><p>'+escape(m.description)+'</p></div>';
-  }
-  function renderTasks(){
-    $('experiment-list').innerHTML=tasks.map(t=>'<button class="experiment" data-task="'+t.id+'"><span class="challenge-art" style="--art-bg:'+t.tint+'">'+img(t.sprite)+'</span><span><strong>'+t.name+'</strong><small>'+t.kind+' · '+t.steps.length+' 个步骤</small></span><span class="arrow">'+icon('arrow-up-right')+'</span></button>').join('');
-  }
-  function taskDialog(id){
-    const task=tasks.find(t=>t.id===id);
-    const done=activeMission?.id===id?activeMission.stage:0;
-    showDialog(task.name,'<p>'+task.kind+' · 在当前世界依次完成这些反应。每一步都会记录实际产生的结果。</p>'+task.steps.map((key,i)=>{
-      const r=recipes.get(key);return '<div class="task-step"><span class="step-count">'+(i<done?icon('check'):String(i+1).padStart(2,'0'))+'</span><div><strong>'+r.name+'</strong><p>'+escape(r.description)+'</p></div>'+img(r.output)+'</div>';
-    }).join('')+'<div class="dialog-actions">'+(activeMission?button('cancel-task','停止追踪','x'):'')+button('begin-task',activeMission?.id===id?'选择本步材料':'开始实验','play','primary')+'</div>');
-    $('begin-task').onclick=()=>{
-      if(activeMission?.id!==id)activeMission={id,stage:0};
-      category='全部';query='';$('search-input').value='';selectMaterial(task.picks[activeMission.stage]);
-      dialog.close();showView('sandbox');updateHUD();toast('正在追踪 · '+task.name);
+  function loadSeed(seed, parent, asBranch = false) {
+    const { sim, sys } = prepare(seed);
+    sim.onDiscover = discover;
+    engine = sim;
+    session = sys;
+    world = {
+      name: asBranch ? seed.name.slice(0, 41) + ' · 分支' : seed.name,
+      mode: seed.mode,
+      biome: seed.biome,
+      seed: seed.seed,
+      parent: parent || seed.parent || null,
     };
-    if($('cancel-task'))$('cancel-task').onclick=()=>{activeMission=null;dialog.close();updateHUD();};
+    localDiscoveries = new Set(seed.discoveries);
+    for (const key of localDiscoveries) personal.add(key);
+    persistBook();
+    completed = [...seed.completed];
+    activeMission = seed.mission ? { ...seed.mission } : null;
+    playing = false;
+    speed = 1;
+    history.length = redo.length = 0;
+    $('undo').disabled = true;
+    endedNotice = '';
+    lastFrame = accumulator = 0;
+    $('world-name').textContent = world.name;
+    refreshPlayback();
+    updateHUD();
+    draw();
   }
-  function journal(){
-    const content=$('journal-view');
-    content.innerHTML='<header class="page-title"><div><h1>反应图鉴</h1><p>已观察 '+personal.size+' / '+recipes.size+' 种反应。亲手触发后会留下发现记录。</p></div>'+button('journal-back','返回工作台','layers')+'</header><div class="page-tools">'+[['all','全部反应'],['known','已发现'],['unknown','待探索']].map(([id,label])=>'<button class="filter-chip '+(journalFilter===id?'active':'')+'" data-journal-filter="'+id+'">'+label+'</button>').join('')+'<input class="journal-search" type="search" id="journal-search" aria-label="搜索反应" placeholder="搜索反应或材料" value="'+escape(journalQuery)+'"></div><div id="recipe-grid" class="journal-grid"></div>';
-    $('journal-back').onclick=()=>showView('sandbox');
-    $('journal-search').oninput=e=>{journalQuery=e.target.value;drawRecipes();};
-    drawRecipes();
-  }
-  function formula(r){
-    return '<div class="recipe-art">'+r.inputs.map(id=>img(id)).join('<span>+</span>')+icon('arrow-right')+img(r.output)+'</div>';
-  }
-  function drawRecipes(){
-    const needle=journalQuery.trim().toLowerCase();
-    const matches=[...recipes.values()].filter(r=>(journalFilter==='all'||personal.has(r.id)===(journalFilter==='known'))&&
-      (!needle||(r.name+' '+[...r.inputs,r.output].map(id=>elements[id]?.name+' '+elements[id]?.english).join(' ')).toLowerCase().includes(needle)));
-    $('recipe-grid').innerHTML=matches.length?matches.map(r=>'<button class="recipe-card" data-recipe="'+escape(r.id)+'">'+formula(r)+'<div class="selection-head"><h3>'+escape(r.name)+'</h3><span class="tiny-tag">'+(personal.has(r.id)?'已发现':'待探索')+'</span></div><p>'+r.inputs.map(n=>elements[n].name).join(' + ')+' → '+elements[r.output].name+'</p></button>').join(''):'<div class="empty-state">这里还没有符合条件的反应。</div>';
-  }
-  function recipeDialog(key){
-    const r=recipes.get(key);if(!r)return;
-    showDialog(r.name,formula(r)+'<p>'+escape(r.description)+'</p><div class="field"><span>选择材料并返回工作台</span><div class="tool-box-grid">'+r.inputs.map(id=>'<button class="device-item" data-pick-recipe="'+id+'">'+img(id)+elements[id].name+'</button>').join('')+'</div></div>');
-  }
-  function help(){
-    showDialog('操作指南','<p>选择右侧的元素，在世界中按住并拖动。挖开河岸、为种子浇水，或从下方的探索实验开始。</p>'+
-      [['绘制或放置','鼠标左键 / 触摸'],['擦除 / 取样','右键 / 中键'],['绘制 · 擦除 · 取样','B · E · I'],['加热 / 冷却','H / C'],['笔刷大小','滚轮 / [ ]'],['暂停 / 单步','空格 / .'],['撤销 / 重做','Ctrl Z / Ctrl Y'],['全屏 / 世界规则','F / R'],['键盘画布','方向键移动，回车绘制']].map(([label,key])=>'<div class="guide-row"><span>'+label+'</span><kbd>'+key+'</kbd></div>').join('')+
-      '<div class="dialog-actions">'+button('undo-now','撤销操作','rotate-ccw')+button('redo-now','重做','chevron-right')+button('photo','保存画面','image')+'</div>');
-    $('undo-now').onclick=()=>{dialog.close();undo();};$('redo-now').onclick=()=>{dialog.close();undo(true);};
-    $('photo').onclick=()=>{const link=document.createElement('a');link.href=canvas.toDataURL();link.download=world.name+'.png';link.click();};
-  }
-  function newWorldDialog(){
-    let mode='sandbox';
-    showDialog('新建世界','<form id="new-form"><div class="field"><span>游戏模式</span><div class="choices" id="mode-options">'+MatterSystems.modes.map(m=>'<button type="button" class="choice '+(m.id===mode?'active':'')+'" data-mode="'+m.id+'">'+m.name+'</button>').join('')+'</div><p id="mode-description">'+modeInfo(mode).description+'</p></div><div class="form-grid"><label class="field"><span>初始地形</span><select id="biome">'+choices(Object.entries(MatterSeeds.BIOMES),'valley')+'</select></label><label class="field"><span>地形种子</span><input id="seed-number" type="number" min="0" max="4294967295" step="1" required value="512"></label></div><label class="field"><span>世界名称</span><input id="new-name" type="text" maxlength="48" required value="翡翠山谷"></label><p>新世界会替换当前画布。可以先保存当前世界，之后继续演化。</p><div class="dialog-actions"><button class="button" type="button" id="cancel-new">取消</button><button type="submit" class="button primary">'+icon('plus')+'创建世界</button></div></form>');
-    $('mode-options').onclick=e=>{
-      const item=e.target.closest('[data-mode]');if(!item)return;
-      mode=item.dataset.mode;
-      $('mode-options').querySelectorAll('button').forEach(b=>b.classList.toggle('active',b===item));
-      $('mode-description').textContent=modeInfo(mode).description;
-    };
-    $('biome').onchange=e=>{const key=e.target.value;$('new-name').value=MatterSeeds.BIOMES[key];$('seed-number').value=defaultSeeds[key];};
-    $('cancel-new').onclick=()=>dialog.close();
-    $('new-form').onsubmit=e=>{e.preventDefault();const name=$('new-name').value.trim();if(!name){$('new-name').setCustomValidity('请输入世界名称');$('new-name').reportValidity();return;}
-      createWorld($('biome').value,Number($('seed-number').value),mode,name);dialog.close();showView('sandbox');renderLibrary();toast('已创建 · '+name);
-    };
-    $('new-name').oninput=e=>e.target.setCustomValidity('');
-  }
-  function rulesDialog(){
-    const stats=session.stats(), goals=session.progress(), m=modeInfo(world.mode);
-    const ruleField=(id,name,options,value)=>'<label class="field"><span>'+name+'</span><select id="'+id+'">'+choices(options,value)+'</select></label>';
-    showDialog('世界规则','<p>'+escape(world.name)+' · '+m.name+' · 种子 '+world.seed+'</p><div class="rule-fields">'+
-      ruleField('gravity','重力倍率',[[0,'失重'],[.5,'0.5×'],[1,'1×'],[2,'2×']],engine.rules.gravity)+
-      ruleField('growth','生长速率',[[0,'停止生长'],[1,'自然'],[2,'快速']],engine.rules.growth)+
-      ruleField('weather','天气',[['clear','晴朗'],['rain','降雨'],['snow','降雪']],engine.rules.weather)+'</div>'+
-      '<div class="field"><span>环境事件</span><div class="actions">'+MatterSystems.disasters.map(d=>'<button class="button" data-disaster="'+d.id+'" title="'+escape(d.description)+'">'+d.name+'</button>').join('')+'</div></div>'+
-      '<div class="info-row"><span>世界观察</span><span class="mono">生命 '+stats.population+' · 供电 '+stats.powered+' · 房屋 '+stats.homes+'</span></div>'+
-      (world.mode==='survival'?'<div class="info-row"><span>可用物资</span><strong>'+stats.budget+'</strong></div>':'')+
-      goals.map(g=>'<div class="goal-row"><div><strong>'+escape(g.name)+'</strong><p>'+escape(g.description)+'</p></div><span class="mono">'+(g.complete?'✓':g.value+'/'+g.target)+'</span></div>').join('')+
-      '<div class="dialog-actions">'+button('apply-rules','应用规则','check','primary')+'</div>');
-    const readRules=()=>({gravity:Number($('gravity').value),growth:Number($('growth').value),weather:$('weather').value});
-    $('apply-rules').onclick=()=>{remember();engine.rules=readRules();dialog.close();toast('世界规则已更新');};
-    dialog.querySelectorAll('[data-disaster]').forEach(btn=>btn.onclick=()=>{
-      remember();engine.rules=readRules();const r=session.runDisaster(btn.dataset.disaster);dialog.close();toast(r.message);draw();
+  function remember() {
+    if (history.length >= 6) history.shift();
+    history.push({
+      engine: engine.snapshot(),
+      systems: session.snapshot(),
+      mission: activeMission ? { ...activeMission } : null,
+      completed: [...completed],
+      discovered: [...localDiscoveries],
     });
+    redo.length = 0;
+    $('undo').disabled = false;
   }
-  let saving=false;
-  async function saveWorld(){
-    if(saving)return;
-    saving=true;$('save-world').disabled=true;
-    try{
-      const snapshot=worldSnapshot(),thumb=canvas.toDataURL('image/png');
-      const owner=world;const id=await MatterSeeds.store(snapshot,thumb);
-      if(world===owner)world.parent=id;
-      if(view==='worlds')await worldsPage();
-      tone(605);toast('世界种子已保存在此浏览器');
-    }catch(e){toast('保存失败，请在世界种子页导出当前世界。');}
-    finally{saving=false;$('save-world').disabled=false;}
-  }
-  const recordTime=stamp=>new Intl.DateTimeFormat('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}).format(new Date(stamp));
-  function statsFrom(seed){return {time:seed.engine.tick,life:seed.systems.agents.length,devices:seed.systems.devices.length,houses:seed.systems.homes.length,book:seed.discoveries.length};}
-  async function worldsPage(){
-    const request=++bankVersion;
-    $('worlds-view').innerHTML='<header class="page-title"><div><h1>世界种子</h1><p>从一个存档继续演化、创建平行分支，或分享种子文件。</p></div><div class="actions">'+button('import','导入种子','upload')+button('export-current','导出当前世界','download')+'</div></header><div class="section-head"><div><h2>本地存档</h2><span class="count" id="save-count">…</span></div>'+button('compare','对比两个存档','columns')+'</div><div class="saves-grid" id="save-grid"></div>';
-    $('import').onclick=()=>$('import-file').click();$('export-current').onclick=()=>MatterSeeds.download(worldSnapshot());
-    $('compare').onclick=compareDialog;
-    try{
-      const result=await MatterSeeds.list();
-      if(request!==bankVersion||view!=='worlds')return;
-      records=result.sort((a,b)=>b.created-a.created);$('save-count').textContent=records.length;
-      $('compare').disabled=records.length<2;
-      $('save-grid').innerHTML=records.length?records.map(r=>{
-        const s=r.seed,info=statsFrom(s),name=modeInfo(s.mode)?.name||'';
-        const action=(act,caption,glyph)=>'<button class="button" data-save-action="'+act+'" data-record="'+escape(r.id)+'" aria-label="'+caption+'">'+icon(glyph)+caption+'</button>';
-        return '<article class="world-card"><img src="'+escape(r.thumbnail)+'" alt="'+escape(s.name)+'的存档画面"><div class="world-card-body"><h3>'+escape(s.name)+'</h3><p>'+escape(name)+' · '+recordTime(r.created)+' · 第 '+info.time+' 步</p><p>种子 '+s.seed+' · 反应 '+info.book+' · 生命 '+info.life+'</p><div class="world-card-actions">'+action('load','载入','play')+action('branch','分支','layers')+action('lineage','历史','clock')+action('download','导出','download')+action('delete','删除','trash-2')+'</div></div></article>';
-      }).join(''):'<div class="empty-state">还没有存档。<br>在工作台点击「保存种子」，或导入一份世界文件。</div>';
-    }catch{if(view==='worlds')$('save-grid').innerHTML='<div class="empty-state">本地存储暂不可用。你仍可导出当前世界文件。</div>';}
-  }
-  function compareDialog(){
-    const opts=records.map(r=>[r.id,r.seed.name+' · '+recordTime(r.created)]);
-    showDialog('对比世界种子','<p>比较两个存档时刻的地形、环境与生态。</p><div class="compare-grid">'+['a','b'].map((side,i)=>'<div><label class="field"><span>世界 '+side.toUpperCase()+'</span><select id="compare-'+side+'">'+choices(opts,records[i].id)+'</select></label><div id="compare-view-'+side+'"></div></div>').join('')+'</div>',true);
-    function render(){
-      for(const side of ['a','b']){
-        const r=records.find(r=>r.id===$('compare-'+side).value), s=r.seed,v=statsFrom(s);
-        $('compare-view-'+side).innerHTML='<img class="compare-image" src="'+escape(r.thumbnail)+'" alt="世界预览">'+[['地形种子',s.seed],['模拟步',v.time],['天气',{clear:'晴朗',rain:'降雨',snow:'降雪'}[s.engine.rules.weather]],['重力',s.engine.rules.gravity+'×'],['生命 / 房屋',v.life+' / '+v.houses],['工程设施',v.devices],['已发现反应',v.book]].map(([k,n])=>'<div class="info-row"><span>'+k+'</span><strong>'+n+'</strong></div>').join('');
-      }
+  function undo(forward = false) {
+    const source = forward ? redo : history,
+      dest = forward ? history : redo;
+    if (!source.length) {
+      toast(forward ? '没有可重做的操作' : '没有可撤销的操作');
+      return;
     }
-    $('compare-a').onchange=render;$('compare-b').onchange=render;render();
+    dest.push({
+      engine: engine.snapshot(),
+      systems: session.snapshot(),
+      mission: activeMission ? { ...activeMission } : null,
+      completed: [...completed],
+      discovered: [...localDiscoveries],
+    });
+    const previous = source.pop();
+    engine.restore(previous.engine);
+    session.restore(previous.systems);
+    activeMission = previous.mission;
+    completed = previous.completed;
+    localDiscoveries = new Set(previous.discovered);
+    $('undo').disabled = !history.length;
+    updateHUD();
+    draw();
+    toast(forward ? '已重做' : '已撤销');
   }
-  function recordAction(act,id){
-    const record=records.find(r=>r.id===id);if(!record)return;
-    if(act==='download'){MatterSeeds.download({...record.seed,checkpoint:record.seed.checkpoint||record.id});return;}
-    if(act==='lineage'){
-      const lineage=[], visited=new Set();
-      const checkpoints=new Map(records.map(r=>[r.seed.checkpoint||r.id,r]));
-      let cursor=record;
-      while(cursor&&!visited.has(cursor.id)){
-        visited.add(cursor.id);lineage.push(cursor);cursor=checkpoints.get(cursor.seed.parent);
-      }
-      const list=lineage.map(r=>'<div class="lineage-row"><img alt="" src="'+escape(r.thumbnail)+'"><div><strong>'+escape(r.seed.name)+'</strong><p>第 '+r.seed.engine.tick+' 步 · '+recordTime(r.created)+'</p></div><button class="button" data-save-action="branch" data-record="'+escape(r.id)+'">在此分支</button></div>').join('');
-      const missing=lineage.at(-1).seed.parent&&!cursor?'<p>更早的存档未保存在此浏览器。导入对应种子文件后可连接历史。</p>':'';
-      showDialog('世界历史',list+missing);return;
+  function refreshPlayback() {
+    $('play').innerHTML = icon(playing ? 'pause' : 'play');
+    $('play').setAttribute('aria-label', playing ? '暂停模拟' : '继续模拟');
+    $('play').title = playing ? '暂停（空格）' : '继续（空格）';
+    $('run-state').classList.toggle('paused', !playing);
+    $('run-state').innerHTML = '<b></b>' + (playing ? '运行中' : '已暂停');
+    $('speed').textContent = speed + '×';
+    lastFrame = accumulator = 0;
+  }
+  function updateHUD() {
+    const task = activeMission && tasks.find((t) => t.id === activeMission.id);
+    const budget = world?.mode === 'survival' ? ' · 余量 ' + session.stats().budget : '';
+    const modeName = modeInfo(world?.mode)?.name || '';
+    const text = task
+      ? task.name +
+        ' · ' +
+        (activeMission.stage + 1) +
+        '/' +
+        task.steps.length +
+        ' ' +
+        recipes.get(task.steps[activeMission.stage]).name
+      : world?.mode !== 'sandbox'
+        ? modeName + budget
+        : '';
+    const hud = $('mission-hud');
+    hud.hidden = !text;
+    if (text !== lastLabel) {
+      hud.innerHTML = icon('target') + escape(text);
+      lastLabel = text;
     }
-    if(act==='delete'){
-      showDialog('删除本地存档','<p>删除「'+escape(record.seed.name)+'」在 '+recordTime(record.created)+' 的存档。已导出的文件和其他分支会保留。</p><div class="dialog-actions">'+button('cancel-delete','取消','x')+button('confirm-delete','删除存档','trash-2')+'</div>');
-      $('cancel-delete').onclick=()=>dialog.close();
-      $('confirm-delete').onclick=async()=>{
-        try{await MatterSeeds.remove(id);dialog.close();await worldsPage();toast('存档已删除');}catch{toast('删除失败，请重试');}
-      };return;
-    }
-    const action=act==='branch'?'从这里分支':'载入存档';
-    showDialog(action,'<p>将「'+escape(record.seed.name)+'」恢复到第 '+record.seed.engine.tick+' 步。当前画布会被替换，恢复后处于暂停状态。</p><div class="dialog-actions">'+button('cancel-load','取消','x')+button('confirm-load',action,'play','primary')+'</div>');
-    $('cancel-load').onclick=()=>dialog.close();
-    $('confirm-load').onclick=()=>{
-      try{loadSeed(record.seed,record.seed.checkpoint||record.id,act==='branch');dialog.close();showView('sandbox');renderLibrary();toast(act==='branch'?'平行分支已创建，保存后可与原存档对比':'种子已恢复');}
-      catch(e){toast(e.message||'存档无法恢复');}
-    };
   }
-  async function importFile(e){
-    const file=e.target.files?.[0];e.target.value='';if(!file)return;
-    try{
-      if(file.size>4*1024*1024)throw new Error('种子文件超过 4 MB');
-      const data=JSON.parse(await file.text());
-      const {sim,sys}=prepare(data);
-      const thumb=document.createElement('canvas');thumb.width=416;thumb.height=232;compose(sim,sys,thumb);
-      // Persist canonical fields only. A local copy never trusts supplied thumbnails or IDs.
-      const clean={format:MatterSeeds.FORMAT,version:1,name:data.name,biome:data.biome,seed:data.seed,mode:data.mode,parent:data.parent||null,checkpoint:data.checkpoint||null,
-        engine:sim.snapshot(),systems:sys.snapshot(),discoveries:[...new Set(data.discoveries)],mission:data.mission?{id:data.mission.id,stage:data.mission.stage}:null,completed:[...new Set(data.completed)]};
-      await MatterSeeds.store(clean,thumb.toDataURL());await worldsPage();toast('世界种子已导入');
-    }catch(err){toast('导入失败 · '+(err instanceof SyntaxError?'JSON 格式无效':err.message));}
-  }
-  function showView(next,updateURL=true){
-    if(!['sandbox','journal','worlds'].includes(next))next='sandbox';
-    view=next;gesture=null;point=null;updateCursor();lastFrame=accumulator=0;
-    for(const tab of ['sandbox','journal','worlds'])$(tab+'-view').hidden=tab!==next;
-    document.querySelectorAll('.main-nav [data-nav]').forEach(el=>{el.classList.toggle('active',el.dataset.nav===next);if(el.dataset.nav===next)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current');});
-    if(updateURL&&location.hash!=='#'+next)location.hash=next;
-    if(next==='journal')journal();else if(next==='worlds')worldsPage();else draw();
-    if(updateURL)window.scrollTo(0,0);
-  }
-  async function fullscreen(){
-    const target=$('world-panel');
-    try{
-      if(document.fullscreenElement)await document.exitFullscreen();
-      else if(target.classList.contains('full-window'))target.classList.remove('full-window');
-      else if(target.requestFullscreen)await target.requestFullscreen();
-      else target.classList.add('full-window');
-    }catch{target.classList.toggle('full-window');}
+  function setSize(value) {
+    radius = fit(Math.round(value), 1, 20);
+    $('brush-size').value = radius;
+    $('brush-value').textContent = radius + ' px';
     updateCursor();
   }
-  function onAction(e){
-    const el=e.target.closest('button');if(!el)return;const d=el.dataset;
-    if(d.nav){showView(d.nav);return;}
-    if(d.library){libraryTab=d.library;renderLibrary();return;}
-    if(d.tool){activeTool=d.tool;if(activeTool!=='brush')selectedItem=null;renderTools();renderLibrary();return;}
-    if(d.category){category=d.category;renderLibrary();document.querySelector('.material-scroll').scrollTop=0;return;}
-    if(d.material){selectMaterial(Number(d.material));tone(330);return;}
-    if(d.item){selectedItem=d.item;activeTool='brush';renderTools();renderLibrary();return;}
-    if(d.task){taskDialog(d.task);return;}
-    if(d.journalFilter){journalFilter=d.journalFilter;journal();return;}
-    if(d.recipe){recipeDialog(d.recipe);return;}
-    if(d.pickRecipe){dialog.close();category='全部';query='';$('search-input').value='';selectMaterial(Number(d.pickRecipe));showView('sandbox');return;}
-    if(d.saveAction)recordAction(d.saveAction,d.record);
-  }
-  function shortcuts(e){
-    if(dialog.open||e.target.matches('input,textarea,select,[contenteditable="true"]')||view!=='sandbox')return;
-    if(e.altKey||e.metaKey||e.ctrlKey){
-      if((e.ctrlKey||e.metaKey)&&['z','y'].includes(e.key.toLowerCase())){e.preventDefault();undo(e.key.toLowerCase()==='y'||e.shiftKey);}
+  function updateCursor() {
+    const el = $('brush-cursor');
+    if (!point || view !== 'sandbox') {
+      el.style.display = 'none';
       return;
     }
-    const key=e.key.toLowerCase();
-    if(e.target===canvas&&key.startsWith('arrow')){
-      e.preventDefault();point||={x:208,y:116};
-      const d=e.shiftKey?5:1;if(key==='arrowleft')point.x-=d;if(key==='arrowright')point.x+=d;if(key==='arrowup')point.y-=d;if(key==='arrowdown')point.y+=d;
-      point.x=fit(point.x,0,415);point.y=fit(point.y,0,231);updateCursor();return;
-    }
-    if(e.target===canvas&&key==='enter'){e.preventDefault();point||={x:208,y:116};if(!e.repeat)remember();deposit(point,activeTool,true);draw();updateCursor();return;}
-    if(key===' '&&e.target.closest('button,a'))return;
-    const tool=toolDefs.find(t=>t[3].toLowerCase()===key);
-    if(tool){activeTool=tool[0];selectedItem=null;renderTools();renderLibrary();}
-    else if(key===' '){e.preventDefault();playing=!playing;refreshPlayback();}
-    else if(key==='.')$('step').click();
-    else if(key==='['||key===']'){e.preventDefault();setSize(radius+(key===']'?1:-1));}
-    else if(key==='f')fullscreen();
-    else if(key==='r')rulesDialog();
-    else if(key==='escape')$('world-panel').classList.remove('full-window');
+    const rect = canvas.getBoundingClientRect(),
+      diameter = ((selectedItem ? 7 : activeTool === 'sample' ? 2 : radius * 2) * rect.width) / 416;
+    el.style.cssText =
+      'display:block;left:' +
+      ((point.x + 0.5) / 416) * 100 +
+      '%;top:' +
+      ((point.y + 0.5) / 232) * 100 +
+      '%;width:' +
+      Math.max(5, diameter) +
+      'px;height:' +
+      Math.max(5, diameter) +
+      'px';
+    $('world-coords').textContent =
+      'X ' + String(point.x).padStart(3, '0') + '  Y ' + String(point.y).padStart(3, '0');
   }
-  document.querySelectorAll('[data-icon]').forEach(el=>el.outerHTML=icon(el.dataset.icon));
-  $('brand-mark').src=MatterArt.logo();
-  const fav=document.createElement('link');fav.rel='icon';fav.href=MatterArt.logo();document.head.append(fav);
-  $('new-world').onclick=newWorldDialog;$('save-world').onclick=saveWorld;$('help').onclick=help;
-  $('quick-pick').innerHTML=[...new Set(elements.slice(1).map(m=>m.category))].map(cat=>'<optgroup label="'+escape(cat)+'">'+choices(elements.slice(1).filter(m=>m.category===cat).map(m=>[m.id,m.name]),selected)+'</optgroup>').join('')+'<optgroup label="工程与生命">'+choices(MatterSystems.items.map(it=>['item-'+it.id,it.name]),'')+'</optgroup>';
-  $('quick-pick').onchange=e=>{
-    const val=e.target.value;
-    if(val.startsWith('item-')){selectedItem=val.slice(5);libraryTab='devices';activeTool='brush';renderTools();renderLibrary();}
-    else selectMaterial(Number(val));
+  function locationOf(event) {
+    const r = canvas.getBoundingClientRect();
+    return {
+      x: fit(Math.floor(((event.clientX - r.left) / r.width) * 416), 0, 415),
+      y: fit(Math.floor(((event.clientY - r.top) / r.height) * 232), 0, 231),
+    };
+  }
+  function deposit(p, tool, report = false) {
+    if (tool === 'sample') {
+      const id = engine.sample(p.x, p.y);
+      if (id) {
+        selectMaterial(id, true);
+      } else if (report) toast('此处是空气');
+      return;
+    }
+    if (tool === 'brush' && selectedItem) {
+      const result = session.place(selectedItem, p.x, p.y);
+      if (report && !result.ok) toast(result.message);
+      return;
+    }
+    if (tool === 'erase') session.remove(p.x, p.y);
+    const result = session.paint(p.x, p.y, radius, selected, tool);
+    if (report && !result.ok) toast(result.message);
+  }
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  canvas.addEventListener('pointerdown', (e) => {
+    if (gesture || ![0, 1, 2].includes(e.button)) return;
+    e.preventDefault();
+    canvas.focus({ preventScroll: true });
+    canvas.setPointerCapture(e.pointerId);
+    point = locationOf(e);
+    const tool = e.button === 2 ? 'erase' : e.button === 1 ? 'sample' : activeTool;
+    if (tool !== 'sample') remember();
+    gesture = {
+      id: e.pointerId,
+      last: point,
+      tool,
+      discrete: tool === 'sample' || (tool === 'brush' && !!selectedItem && selectedItem !== 'wire'),
+    };
+    deposit(point, tool, true);
+    tone(220 + selected * 2);
+    lastDrop = performance.now();
+    draw();
+    updateCursor();
+    updateHUD();
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (gesture && gesture.id !== e.pointerId) return;
+    point = locationOf(e);
+    updateCursor();
+    if (!gesture || gesture.discrete) return;
+    const prior = gesture.last,
+      dx = point.x - prior.x,
+      dy = point.y - prior.y;
+    const n = Math.ceil(Math.hypot(dx, dy) / Math.max(1, radius * 0.65));
+    for (let k = 1; k <= n; k++)
+      deposit({ x: Math.round(prior.x + (dx * k) / n), y: Math.round(prior.y + (dy * k) / n) }, gesture.tool);
+    gesture.last = point;
+    lastDrop = performance.now();
+    draw();
+  });
+  const endGesture = (e) => {
+    if (gesture?.id === e.pointerId) gesture = null;
+    if (e.pointerType !== 'mouse') {
+      point = null;
+      updateCursor();
+    }
   };
-  $('undo').onclick=()=>undo();
-  $('sound').onclick=()=>{sound=!sound;$('sound').innerHTML=icon(sound?'volume-2':'volume-x');const label=sound?'关闭音效':'开启音效';$('sound').title=label;$('sound').setAttribute('aria-label',label);tone();};
-  $('play').onclick=()=>{playing=!playing;refreshPlayback();};
-  $('step').onclick=()=>{playing=false;stepWorld();draw();refreshPlayback();updateHUD();};
-  $('speed').onclick=()=>{const cycle=[.5,1,2];speed=cycle[(cycle.indexOf(speed)+1)%cycle.length];refreshPlayback();};
-  $('rules').onclick=rulesDialog;$('fullscreen').onclick=fullscreen;
-  $('mission-hud').onclick=()=>activeMission?taskDialog(activeMission.id):rulesDialog();
-  $('brush-size').oninput=e=>setSize(Number(e.target.value));
-  $('brush-smaller').onclick=()=>setSize(radius-1);$('brush-larger').onclick=()=>setSize(radius+1);
-  $('search-toggle').onclick=()=>{const area=$('element-search');if(!area.hidden){$('search-close').click();return;}area.hidden=false;$('search-input').focus();};
-  $('search-close').onclick=()=>{$('element-search').hidden=true;query='';$('search-input').value='';renderLibrary();};
-  $('search-input').oninput=e=>{query=e.target.value;renderLibrary();document.querySelector('.material-scroll').scrollTop=0;};
-  $('import-file').onchange=importFile;
-  document.addEventListener('click',onAction);document.addEventListener('keydown',shortcuts);
-  window.addEventListener('hashchange',()=>{const next=location.hash.slice(1)||'sandbox';if(next!==view)showView(next,false);});
-  createWorld('hanging',1729,'sandbox','浮光群岛');
-  renderTools();renderLibrary();renderTasks();setSize(5);showView(location.hash.slice(1)||'sandbox',false);
+  canvas.addEventListener('pointerup', endGesture);
+  canvas.addEventListener('pointercancel', endGesture);
+  canvas.addEventListener('lostpointercapture', endGesture);
+  canvas.addEventListener('pointerleave', () => {
+    if (!gesture) {
+      point = null;
+      updateCursor();
+      $('world-coords').textContent = '416 × 232';
+    }
+  });
+  canvas.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault();
+      setSize(radius + Math.sign(-e.deltaY));
+    },
+    { passive: false },
+  );
+  function frame(now) {
+    if (view === 'sandbox' && !dialog.open && !document.hidden) {
+      const delta = lastFrame ? Math.min(110, now - lastFrame) : 0;
+      lastFrame = now;
+      let changed = false;
+      if (playing) {
+        accumulator += delta * speed;
+        for (let n = 0; accumulator >= 1000 / 30 && n < 7; n++) {
+          stepWorld();
+          accumulator -= 1000 / 30;
+          changed = true;
+        }
+      }
+      if (gesture && !gesture.discrete && now - lastDrop > 85) {
+        deposit(gesture.last, gesture.tool);
+        lastDrop = now;
+        changed = true;
+      }
+      if (changed) draw();
+      if (now - statsAt > 650) {
+        updateHUD();
+        statsAt = now;
+        if (world.mode !== 'sandbox') {
+          const goals = session.progress();
+          const key = world.mode + '-' + world.seed;
+          if (goals.length && goals.every((g) => g.complete) && endedNotice !== key) {
+            endedNotice = key;
+            toast(modeInfo(world.mode).name + ' · 本局目标达成');
+          }
+        }
+      }
+    } else {
+      lastFrame = accumulator = 0;
+    }
+    requestAnimationFrame(frame);
+  }
+  function renderTools() {
+    $('tools').innerHTML = toolDefs
+      .map(
+        ([key, label, glyph, hotkey]) =>
+          '<button class="tool ' +
+          (activeTool === key ? 'active' : '') +
+          '" data-tool="' +
+          key +
+          '" aria-pressed="' +
+          (activeTool === key) +
+          '" aria-label="' +
+          label +
+          '" title="' +
+          label +
+          '（' +
+          hotkey +
+          '）">' +
+          icon(glyph) +
+          '<span>' +
+          label +
+          '</span></button>',
+      )
+      .join('');
+  }
+  function selectMaterial(id, fromSample = false) {
+    const element = elements[id];
+    if (!element || !id) return;
+    selected = id;
+    selectedItem = null;
+    activeTool = 'brush';
+    libraryTab = 'materials';
+    if (fromSample) {
+      query = '';
+      category = '全部';
+      $('search-input').value = '';
+    }
+    renderTools();
+    renderLibrary();
+    if (fromSample)
+      $('materials')
+        .querySelector('[data-material="' + id + '"]')
+        ?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+  }
+  function renderLibrary() {
+    const isMaterials = libraryTab === 'materials';
+    $('library-tabs').innerHTML = [
+      ['materials', '物质'],
+      ['devices', '工程与生命'],
+    ]
+      .map(
+        ([key, name]) =>
+          '<button class="' +
+          (libraryTab === key ? 'active' : '') +
+          '" data-library="' +
+          key +
+          '" aria-pressed="' +
+          (libraryTab === key) +
+          '">' +
+          name +
+          '</button>',
+      )
+      .join('');
+    $('material-count').textContent = elements.length - 1;
+    $('search-toggle').hidden = !isMaterials;
+    if (!isMaterials) $('element-search').hidden = true;
+    const allCats = ['全部', ...new Set(elements.slice(1).map((m) => m.category))];
+    $('filters').hidden = !isMaterials;
+    $('filters').innerHTML = allCats
+      .map(
+        (cat) =>
+          '<button class="' +
+          (category === cat ? 'active' : '') +
+          '" data-category="' +
+          escape(cat) +
+          '" aria-pressed="' +
+          (category === cat) +
+          '">' +
+          escape(cat) +
+          '</button>',
+      )
+      .join('');
+    if (isMaterials) {
+      const label = query.trim().toLowerCase();
+      const list = elements
+        .slice(1)
+        .filter(
+          (m) =>
+            (category === '全部' || m.category === category) &&
+            (!label || (m.name + ' ' + m.english).toLowerCase().includes(label)),
+        );
+      $('materials').className = 'material-grid';
+      $('materials').innerHTML = list.length
+        ? list
+            .map(
+              (m) =>
+                '<button data-material="' +
+                m.id +
+                '" class="material ' +
+                (selected === m.id && !selectedItem ? 'active' : '') +
+                '" aria-label="' +
+                escape(m.name) +
+                '" title="' +
+                escape(m.name + ' · ' + m.state) +
+                '" aria-pressed="' +
+                (selected === m.id && !selectedItem) +
+                '">' +
+                img(m.id) +
+                '<span>' +
+                escape(m.name) +
+                '</span></button>',
+            )
+            .join('')
+        : '<div class="empty-state">没有找到匹配的元素</div>';
+    } else {
+      $('materials').className = 'tool-box-grid';
+      $('materials').innerHTML = MatterSystems.items
+        .map(
+          (it) =>
+            '<button data-item="' +
+            it.id +
+            '" class="device-item ' +
+            (selectedItem === it.id ? 'active' : '') +
+            '">' +
+            icon(groupTools[it.id]) +
+            '<span>' +
+            it.name +
+            '<small>' +
+            it.group +
+            (world.mode === 'survival' ? ' · ' + it.cost + ' 点' : '') +
+            '</small></span></button>',
+        )
+        .join('');
+    }
+    const it = MatterSystems.items.find((it) => it.id === selectedItem),
+      m = elements[selected];
+    $('quick-pick').value = selectedItem ? 'item-' + selectedItem : String(selected);
+    $('selection').innerHTML = it
+      ? '<div class="selection-tool">' +
+        icon(groupTools[it.id]) +
+        '</div><div><div class="selection-head"><strong>' +
+        it.name +
+        '</strong><span class="kind">' +
+        it.group +
+        '</span></div><p>' +
+        it.description +
+        '</p></div>'
+      : img(m.id) +
+        '<div><div class="selection-head"><strong>' +
+        m.name +
+        '</strong><small>' +
+        escape(m.english) +
+        '</small><span class="kind">' +
+        m.state +
+        '</span></div><p>' +
+        escape(m.description) +
+        '</p></div>';
+  }
+  function renderTasks() {
+    $('experiment-list').innerHTML = tasks
+      .map(
+        (t) =>
+          '<button class="experiment" data-task="' +
+          t.id +
+          '"><span class="challenge-art" style="--art-bg:' +
+          t.tint +
+          '">' +
+          img(t.sprite) +
+          '</span><span><strong>' +
+          t.name +
+          '</strong><small>' +
+          t.kind +
+          ' · ' +
+          t.steps.length +
+          ' 个步骤</small></span><span class="arrow">' +
+          icon('arrow-up-right') +
+          '</span></button>',
+      )
+      .join('');
+  }
+  function taskDialog(id) {
+    const task = tasks.find((t) => t.id === id);
+    const done = activeMission?.id === id ? activeMission.stage : 0;
+    showDialog(
+      task.name,
+      '<p>' +
+        task.kind +
+        ' · 在当前世界依次完成这些反应。每一步都会记录实际产生的结果。</p>' +
+        task.steps
+          .map((key, i) => {
+            const r = recipes.get(key);
+            return (
+              '<div class="task-step"><span class="step-count">' +
+              (i < done ? icon('check') : String(i + 1).padStart(2, '0')) +
+              '</span><div><strong>' +
+              r.name +
+              '</strong><p>' +
+              escape(r.description) +
+              '</p></div>' +
+              img(r.output) +
+              '</div>'
+            );
+          })
+          .join('') +
+        '<div class="dialog-actions">' +
+        (activeMission ? button('cancel-task', '停止追踪', 'x') : '') +
+        button('begin-task', activeMission?.id === id ? '选择本步材料' : '开始实验', 'play', 'primary') +
+        '</div>',
+    );
+    $('begin-task').onclick = () => {
+      if (activeMission?.id !== id) activeMission = { id, stage: 0 };
+      category = '全部';
+      query = '';
+      $('search-input').value = '';
+      selectMaterial(task.picks[activeMission.stage]);
+      dialog.close();
+      showView('sandbox');
+      updateHUD();
+      toast('正在追踪 · ' + task.name);
+    };
+    if ($('cancel-task'))
+      $('cancel-task').onclick = () => {
+        activeMission = null;
+        dialog.close();
+        updateHUD();
+      };
+  }
+  function journal() {
+    const content = $('journal-view');
+    content.innerHTML =
+      '<header class="page-title"><div><h1>反应图鉴</h1><p>已观察 ' +
+      personal.size +
+      ' / ' +
+      recipes.size +
+      ' 种反应。亲手触发后会留下发现记录。</p></div>' +
+      button('journal-back', '返回工作台', 'layers') +
+      '</header><div class="page-tools">' +
+      [
+        ['all', '全部反应'],
+        ['known', '已发现'],
+        ['unknown', '待探索'],
+      ]
+        .map(
+          ([id, label]) =>
+            '<button class="filter-chip ' +
+            (journalFilter === id ? 'active' : '') +
+            '" data-journal-filter="' +
+            id +
+            '">' +
+            label +
+            '</button>',
+        )
+        .join('') +
+      '<input class="journal-search" type="search" id="journal-search" aria-label="搜索反应" placeholder="搜索反应或材料" value="' +
+      escape(journalQuery) +
+      '"></div><div id="recipe-grid" class="journal-grid"></div>';
+    $('journal-back').onclick = () => showView('sandbox');
+    $('journal-search').oninput = (e) => {
+      journalQuery = e.target.value;
+      drawRecipes();
+    };
+    drawRecipes();
+  }
+  function formula(r) {
+    return (
+      '<div class="recipe-art">' +
+      r.inputs.map((id) => img(id)).join('<span>+</span>') +
+      icon('arrow-right') +
+      img(r.output) +
+      '</div>'
+    );
+  }
+  function drawRecipes() {
+    const needle = journalQuery.trim().toLowerCase();
+    const matches = [...recipes.values()].filter(
+      (r) =>
+        (journalFilter === 'all' || personal.has(r.id) === (journalFilter === 'known')) &&
+        (!needle ||
+          (
+            r.name +
+            ' ' +
+            [...r.inputs, r.output].map((id) => elements[id]?.name + ' ' + elements[id]?.english).join(' ')
+          )
+            .toLowerCase()
+            .includes(needle)),
+    );
+    $('recipe-grid').innerHTML = matches.length
+      ? matches
+          .map(
+            (r) =>
+              '<button class="recipe-card" data-recipe="' +
+              escape(r.id) +
+              '">' +
+              formula(r) +
+              '<div class="selection-head"><h3>' +
+              escape(r.name) +
+              '</h3><span class="tiny-tag">' +
+              (personal.has(r.id) ? '已发现' : '待探索') +
+              '</span></div><p>' +
+              r.inputs.map((n) => elements[n].name).join(' + ') +
+              ' → ' +
+              elements[r.output].name +
+              '</p></button>',
+          )
+          .join('')
+      : '<div class="empty-state">这里还没有符合条件的反应。</div>';
+  }
+  function recipeDialog(key) {
+    const r = recipes.get(key);
+    if (!r) return;
+    showDialog(
+      r.name,
+      formula(r) +
+        '<p>' +
+        escape(r.description) +
+        '</p><div class="field"><span>选择材料并返回工作台</span><div class="tool-box-grid">' +
+        r.inputs
+          .map(
+            (id) =>
+              '<button class="device-item" data-pick-recipe="' +
+              id +
+              '">' +
+              img(id) +
+              elements[id].name +
+              '</button>',
+          )
+          .join('') +
+        '</div></div>',
+    );
+  }
+  function help() {
+    showDialog(
+      '操作指南',
+      '<p>选择右侧的元素，在世界中按住并拖动。挖开河岸、为种子浇水，或从下方的探索实验开始。</p>' +
+        [
+          ['绘制或放置', '鼠标左键 / 触摸'],
+          ['擦除 / 取样', '右键 / 中键'],
+          ['绘制 · 擦除 · 取样', 'B · E · I'],
+          ['加热 / 冷却', 'H / C'],
+          ['笔刷大小', '滚轮 / [ ]'],
+          ['暂停 / 单步', '空格 / .'],
+          ['撤销 / 重做', 'Ctrl Z / Ctrl Y'],
+          ['全屏 / 世界规则', 'F / R'],
+          ['键盘画布', '方向键移动，回车绘制'],
+        ]
+          .map(
+            ([label, key]) => '<div class="guide-row"><span>' + label + '</span><kbd>' + key + '</kbd></div>',
+          )
+          .join('') +
+        '<div class="dialog-actions">' +
+        button('undo-now', '撤销操作', 'rotate-ccw') +
+        button('redo-now', '重做', 'chevron-right') +
+        button('photo', '保存画面', 'image') +
+        '</div>',
+    );
+    $('undo-now').onclick = () => {
+      dialog.close();
+      undo();
+    };
+    $('redo-now').onclick = () => {
+      dialog.close();
+      undo(true);
+    };
+    $('photo').onclick = () => {
+      const link = document.createElement('a');
+      link.href = canvas.toDataURL();
+      link.download = world.name + '.png';
+      link.click();
+    };
+  }
+  function newWorldDialog() {
+    let mode = 'sandbox';
+    showDialog(
+      '新建世界',
+      '<form id="new-form"><div class="field"><span>游戏模式</span><div class="choices" id="mode-options">' +
+        MatterSystems.modes
+          .map(
+            (m) =>
+              '<button type="button" class="choice ' +
+              (m.id === mode ? 'active' : '') +
+              '" data-mode="' +
+              m.id +
+              '">' +
+              m.name +
+              '</button>',
+          )
+          .join('') +
+        '</div><p id="mode-description">' +
+        modeInfo(mode).description +
+        '</p></div><div class="form-grid"><label class="field"><span>初始地形</span><select id="biome">' +
+        choices(Object.entries(MatterSeeds.BIOMES), 'valley') +
+        '</select></label><label class="field"><span>地形种子</span><input id="seed-number" type="number" min="0" max="4294967295" step="1" required value="512"></label></div><label class="field"><span>世界名称</span><input id="new-name" type="text" maxlength="48" required value="翡翠山谷"></label><p>新世界会替换当前画布。可以先保存当前世界，之后继续演化。</p><div class="dialog-actions"><button class="button" type="button" id="cancel-new">取消</button><button type="submit" class="button primary">' +
+        icon('plus') +
+        '创建世界</button></div></form>',
+    );
+    $('mode-options').onclick = (e) => {
+      const item = e.target.closest('[data-mode]');
+      if (!item) return;
+      mode = item.dataset.mode;
+      $('mode-options')
+        .querySelectorAll('button')
+        .forEach((b) => b.classList.toggle('active', b === item));
+      $('mode-description').textContent = modeInfo(mode).description;
+    };
+    $('biome').onchange = (e) => {
+      const key = e.target.value;
+      $('new-name').value = MatterSeeds.BIOMES[key];
+      $('seed-number').value = defaultSeeds[key];
+    };
+    $('cancel-new').onclick = () => dialog.close();
+    $('new-form').onsubmit = (e) => {
+      e.preventDefault();
+      const name = $('new-name').value.trim();
+      if (!name) {
+        $('new-name').setCustomValidity('请输入世界名称');
+        $('new-name').reportValidity();
+        return;
+      }
+      createWorld($('biome').value, Number($('seed-number').value), mode, name);
+      dialog.close();
+      showView('sandbox');
+      renderLibrary();
+      toast('已创建 · ' + name);
+    };
+    $('new-name').oninput = (e) => e.target.setCustomValidity('');
+  }
+  function rulesDialog() {
+    const stats = session.stats(),
+      goals = session.progress(),
+      m = modeInfo(world.mode);
+    const ruleField = (id, name, options, value) =>
+      '<label class="field"><span>' +
+      name +
+      '</span><select id="' +
+      id +
+      '">' +
+      choices(options, value) +
+      '</select></label>';
+    showDialog(
+      '世界规则',
+      '<p>' +
+        escape(world.name) +
+        ' · ' +
+        m.name +
+        ' · 种子 ' +
+        world.seed +
+        '</p><div class="rule-fields">' +
+        ruleField(
+          'gravity',
+          '重力倍率',
+          [
+            [0, '失重'],
+            [0.5, '0.5×'],
+            [1, '1×'],
+            [2, '2×'],
+          ],
+          engine.rules.gravity,
+        ) +
+        ruleField(
+          'growth',
+          '生长速率',
+          [
+            [0, '停止生长'],
+            [1, '自然'],
+            [2, '快速'],
+          ],
+          engine.rules.growth,
+        ) +
+        ruleField(
+          'weather',
+          '天气',
+          [
+            ['clear', '晴朗'],
+            ['rain', '降雨'],
+            ['snow', '降雪'],
+          ],
+          engine.rules.weather,
+        ) +
+        '</div>' +
+        '<div class="field"><span>环境事件</span><div class="actions">' +
+        MatterSystems.disasters
+          .map(
+            (d) =>
+              '<button class="button" data-disaster="' +
+              d.id +
+              '" title="' +
+              escape(d.description) +
+              '">' +
+              d.name +
+              '</button>',
+          )
+          .join('') +
+        '</div></div>' +
+        '<div class="info-row"><span>世界观察</span><span class="mono">生命 ' +
+        stats.population +
+        ' · 供电 ' +
+        stats.powered +
+        ' · 房屋 ' +
+        stats.homes +
+        '</span></div>' +
+        (world.mode === 'survival'
+          ? '<div class="info-row"><span>可用物资</span><strong>' + stats.budget + '</strong></div>'
+          : '') +
+        goals
+          .map(
+            (g) =>
+              '<div class="goal-row"><div><strong>' +
+              escape(g.name) +
+              '</strong><p>' +
+              escape(g.description) +
+              '</p></div><span class="mono">' +
+              (g.complete ? '✓' : g.value + '/' + g.target) +
+              '</span></div>',
+          )
+          .join('') +
+        '<div class="dialog-actions">' +
+        button('apply-rules', '应用规则', 'check', 'primary') +
+        '</div>',
+    );
+    const readRules = () => ({
+      gravity: Number($('gravity').value),
+      growth: Number($('growth').value),
+      weather: $('weather').value,
+    });
+    $('apply-rules').onclick = () => {
+      remember();
+      engine.rules = readRules();
+      dialog.close();
+      toast('世界规则已更新');
+    };
+    dialog.querySelectorAll('[data-disaster]').forEach(
+      (btn) =>
+        (btn.onclick = () => {
+          remember();
+          engine.rules = readRules();
+          const r = session.runDisaster(btn.dataset.disaster);
+          dialog.close();
+          toast(r.message);
+          draw();
+        }),
+    );
+  }
+  let saving = false;
+  async function saveWorld() {
+    if (saving) return;
+    saving = true;
+    $('save-world').disabled = true;
+    try {
+      const snapshot = worldSnapshot(),
+        thumb = canvas.toDataURL('image/png');
+      const owner = world;
+      const id = await MatterSeeds.store(snapshot, thumb);
+      if (world === owner) world.parent = id;
+      if (view === 'worlds') await worldsPage();
+      tone(605);
+      toast('世界种子已保存在此浏览器');
+    } catch (e) {
+      toast('保存失败，请在世界种子页导出当前世界。');
+    } finally {
+      saving = false;
+      $('save-world').disabled = false;
+    }
+  }
+  const recordTime = (stamp) =>
+    new Intl.DateTimeFormat('zh-CN', {
+      month: 'numeric',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date(stamp));
+  function statsFrom(seed) {
+    return {
+      time: seed.engine.tick,
+      life: seed.systems.agents.length,
+      devices: seed.systems.devices.length,
+      houses: seed.systems.homes.length,
+      book: seed.discoveries.length,
+    };
+  }
+  async function worldsPage() {
+    const request = ++bankVersion;
+    $('worlds-view').innerHTML =
+      '<header class="page-title"><div><h1>世界种子</h1><p>从一个存档继续演化、创建平行分支，或分享种子文件。</p></div><div class="actions">' +
+      button('import', '导入种子', 'upload') +
+      button('export-current', '导出当前世界', 'download') +
+      '</div></header><div class="section-head"><div><h2>本地存档</h2><span class="count" id="save-count">…</span></div>' +
+      button('compare', '对比两个存档', 'columns') +
+      '</div><div class="saves-grid" id="save-grid"></div>';
+    $('import').onclick = () => $('import-file').click();
+    $('export-current').onclick = () => MatterSeeds.download(worldSnapshot());
+    $('compare').onclick = compareDialog;
+    try {
+      const result = await MatterSeeds.list();
+      if (request !== bankVersion || view !== 'worlds') return;
+      records = result.sort((a, b) => b.created - a.created);
+      $('save-count').textContent = records.length;
+      $('compare').disabled = records.length < 2;
+      $('save-grid').innerHTML = records.length
+        ? records
+            .map((r) => {
+              const s = r.seed,
+                info = statsFrom(s),
+                name = modeInfo(s.mode)?.name || '';
+              const action = (act, caption, glyph) =>
+                '<button class="button" data-save-action="' +
+                act +
+                '" data-record="' +
+                escape(r.id) +
+                '" aria-label="' +
+                caption +
+                '">' +
+                icon(glyph) +
+                caption +
+                '</button>';
+              return (
+                '<article class="world-card"><img src="' +
+                escape(r.thumbnail) +
+                '" alt="' +
+                escape(s.name) +
+                '的存档画面"><div class="world-card-body"><h3>' +
+                escape(s.name) +
+                '</h3><p>' +
+                escape(name) +
+                ' · ' +
+                recordTime(r.created) +
+                ' · 第 ' +
+                info.time +
+                ' 步</p><p>种子 ' +
+                s.seed +
+                ' · 反应 ' +
+                info.book +
+                ' · 生命 ' +
+                info.life +
+                '</p><div class="world-card-actions">' +
+                action('load', '载入', 'play') +
+                action('branch', '分支', 'layers') +
+                action('lineage', '历史', 'clock') +
+                action('download', '导出', 'download') +
+                action('delete', '删除', 'trash-2') +
+                '</div></div></article>'
+              );
+            })
+            .join('')
+        : '<div class="empty-state">还没有存档。<br>在工作台点击「保存种子」，或导入一份世界文件。</div>';
+    } catch {
+      if (view === 'worlds')
+        $('save-grid').innerHTML =
+          '<div class="empty-state">本地存储暂不可用。你仍可导出当前世界文件。</div>';
+    }
+  }
+  function compareDialog() {
+    const opts = records.map((r) => [r.id, r.seed.name + ' · ' + recordTime(r.created)]);
+    showDialog(
+      '对比世界种子',
+      '<p>比较两个存档时刻的地形、环境与生态。</p><div class="compare-grid">' +
+        ['a', 'b']
+          .map(
+            (side, i) =>
+              '<div><label class="field"><span>世界 ' +
+              side.toUpperCase() +
+              '</span><select id="compare-' +
+              side +
+              '">' +
+              choices(opts, records[i].id) +
+              '</select></label><div id="compare-view-' +
+              side +
+              '"></div></div>',
+          )
+          .join('') +
+        '</div>',
+      true,
+    );
+    function render() {
+      for (const side of ['a', 'b']) {
+        const r = records.find((r) => r.id === $('compare-' + side).value),
+          s = r.seed,
+          v = statsFrom(s);
+        $('compare-view-' + side).innerHTML =
+          '<img class="compare-image" src="' +
+          escape(r.thumbnail) +
+          '" alt="世界预览">' +
+          [
+            ['地形种子', s.seed],
+            ['模拟步', v.time],
+            ['天气', { clear: '晴朗', rain: '降雨', snow: '降雪' }[s.engine.rules.weather]],
+            ['重力', s.engine.rules.gravity + '×'],
+            ['生命 / 房屋', v.life + ' / ' + v.houses],
+            ['工程设施', v.devices],
+            ['已发现反应', v.book],
+          ]
+            .map(([k, n]) => '<div class="info-row"><span>' + k + '</span><strong>' + n + '</strong></div>')
+            .join('');
+      }
+    }
+    $('compare-a').onchange = render;
+    $('compare-b').onchange = render;
+    render();
+  }
+  function recordAction(act, id) {
+    const record = records.find((r) => r.id === id);
+    if (!record) return;
+    if (act === 'download') {
+      MatterSeeds.download({ ...record.seed, checkpoint: record.seed.checkpoint || record.id });
+      return;
+    }
+    if (act === 'lineage') {
+      const lineage = [],
+        visited = new Set();
+      const checkpoints = new Map(records.map((r) => [r.seed.checkpoint || r.id, r]));
+      let cursor = record;
+      while (cursor && !visited.has(cursor.id)) {
+        visited.add(cursor.id);
+        lineage.push(cursor);
+        cursor = checkpoints.get(cursor.seed.parent);
+      }
+      const list = lineage
+        .map(
+          (r) =>
+            '<div class="lineage-row"><img alt="" src="' +
+            escape(r.thumbnail) +
+            '"><div><strong>' +
+            escape(r.seed.name) +
+            '</strong><p>第 ' +
+            r.seed.engine.tick +
+            ' 步 · ' +
+            recordTime(r.created) +
+            '</p></div><button class="button" data-save-action="branch" data-record="' +
+            escape(r.id) +
+            '">在此分支</button></div>',
+        )
+        .join('');
+      const missing =
+        lineage.at(-1).seed.parent && !cursor
+          ? '<p>更早的存档未保存在此浏览器。导入对应种子文件后可连接历史。</p>'
+          : '';
+      showDialog('世界历史', list + missing);
+      return;
+    }
+    if (act === 'delete') {
+      showDialog(
+        '删除本地存档',
+        '<p>删除「' +
+          escape(record.seed.name) +
+          '」在 ' +
+          recordTime(record.created) +
+          ' 的存档。已导出的文件和其他分支会保留。</p><div class="dialog-actions">' +
+          button('cancel-delete', '取消', 'x') +
+          button('confirm-delete', '删除存档', 'trash-2') +
+          '</div>',
+      );
+      $('cancel-delete').onclick = () => dialog.close();
+      $('confirm-delete').onclick = async () => {
+        try {
+          await MatterSeeds.remove(id);
+          dialog.close();
+          await worldsPage();
+          toast('存档已删除');
+        } catch {
+          toast('删除失败，请重试');
+        }
+      };
+      return;
+    }
+    const action = act === 'branch' ? '从这里分支' : '载入存档';
+    showDialog(
+      action,
+      '<p>将「' +
+        escape(record.seed.name) +
+        '」恢复到第 ' +
+        record.seed.engine.tick +
+        ' 步。当前画布会被替换，恢复后处于暂停状态。</p><div class="dialog-actions">' +
+        button('cancel-load', '取消', 'x') +
+        button('confirm-load', action, 'play', 'primary') +
+        '</div>',
+    );
+    $('cancel-load').onclick = () => dialog.close();
+    $('confirm-load').onclick = () => {
+      try {
+        loadSeed(record.seed, record.seed.checkpoint || record.id, act === 'branch');
+        dialog.close();
+        showView('sandbox');
+        renderLibrary();
+        toast(act === 'branch' ? '平行分支已创建，保存后可与原存档对比' : '种子已恢复');
+      } catch (e) {
+        toast(e.message || '存档无法恢复');
+      }
+    };
+  }
+  async function importFile(e) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      if (file.size > 4 * 1024 * 1024) throw new Error('种子文件超过 4 MB');
+      const data = JSON.parse(await file.text());
+      const { sim, sys } = prepare(data);
+      const thumb = document.createElement('canvas');
+      thumb.width = 416;
+      thumb.height = 232;
+      compose(sim, sys, thumb);
+      // Persist canonical fields only. A local copy never trusts supplied thumbnails or IDs.
+      const clean = {
+        format: MatterSeeds.FORMAT,
+        version: 1,
+        name: data.name,
+        biome: data.biome,
+        seed: data.seed,
+        mode: data.mode,
+        parent: data.parent || null,
+        checkpoint: data.checkpoint || null,
+        engine: sim.snapshot(),
+        systems: sys.snapshot(),
+        discoveries: [...new Set(data.discoveries)],
+        mission: data.mission ? { id: data.mission.id, stage: data.mission.stage } : null,
+        completed: [...new Set(data.completed)],
+      };
+      await MatterSeeds.store(clean, thumb.toDataURL());
+      await worldsPage();
+      toast('世界种子已导入');
+    } catch (err) {
+      toast('导入失败 · ' + (err instanceof SyntaxError ? 'JSON 格式无效' : err.message));
+    }
+  }
+  function showView(next, updateURL = true) {
+    if (!['sandbox', 'journal', 'worlds'].includes(next)) next = 'sandbox';
+    view = next;
+    gesture = null;
+    point = null;
+    updateCursor();
+    lastFrame = accumulator = 0;
+    for (const tab of ['sandbox', 'journal', 'worlds']) $(tab + '-view').hidden = tab !== next;
+    document.querySelectorAll('.main-nav [data-nav]').forEach((el) => {
+      el.classList.toggle('active', el.dataset.nav === next);
+      if (el.dataset.nav === next) el.setAttribute('aria-current', 'page');
+      else el.removeAttribute('aria-current');
+    });
+    if (updateURL && location.hash !== '#' + next) location.hash = next;
+    if (next === 'journal') journal();
+    else if (next === 'worlds') worldsPage();
+    else draw();
+    if (updateURL) window.scrollTo(0, 0);
+  }
+  async function fullscreen() {
+    const target = $('world-panel');
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else if (target.classList.contains('full-window')) target.classList.remove('full-window');
+      else if (target.requestFullscreen) await target.requestFullscreen();
+      else target.classList.add('full-window');
+    } catch {
+      target.classList.toggle('full-window');
+    }
+    updateCursor();
+  }
+  function onAction(e) {
+    const el = e.target.closest('button');
+    if (!el) return;
+    const d = el.dataset;
+    if (d.nav) {
+      showView(d.nav);
+      return;
+    }
+    if (d.library) {
+      libraryTab = d.library;
+      renderLibrary();
+      return;
+    }
+    if (d.tool) {
+      activeTool = d.tool;
+      if (activeTool !== 'brush') selectedItem = null;
+      renderTools();
+      renderLibrary();
+      return;
+    }
+    if (d.category) {
+      category = d.category;
+      renderLibrary();
+      document.querySelector('.material-scroll').scrollTop = 0;
+      return;
+    }
+    if (d.material) {
+      selectMaterial(Number(d.material));
+      tone(330);
+      return;
+    }
+    if (d.item) {
+      selectedItem = d.item;
+      activeTool = 'brush';
+      renderTools();
+      renderLibrary();
+      return;
+    }
+    if (d.task) {
+      taskDialog(d.task);
+      return;
+    }
+    if (d.journalFilter) {
+      journalFilter = d.journalFilter;
+      journal();
+      return;
+    }
+    if (d.recipe) {
+      recipeDialog(d.recipe);
+      return;
+    }
+    if (d.pickRecipe) {
+      dialog.close();
+      category = '全部';
+      query = '';
+      $('search-input').value = '';
+      selectMaterial(Number(d.pickRecipe));
+      showView('sandbox');
+      return;
+    }
+    if (d.saveAction) recordAction(d.saveAction, d.record);
+  }
+  function shortcuts(e) {
+    if (
+      dialog.open ||
+      e.target.matches('input,textarea,select,[contenteditable="true"]') ||
+      view !== 'sandbox'
+    )
+      return;
+    if (e.altKey || e.metaKey || e.ctrlKey) {
+      if ((e.ctrlKey || e.metaKey) && ['z', 'y'].includes(e.key.toLowerCase())) {
+        e.preventDefault();
+        undo(e.key.toLowerCase() === 'y' || e.shiftKey);
+      }
+      return;
+    }
+    const key = e.key.toLowerCase();
+    if (e.target === canvas && key.startsWith('arrow')) {
+      e.preventDefault();
+      point ||= { x: 208, y: 116 };
+      const d = e.shiftKey ? 5 : 1;
+      if (key === 'arrowleft') point.x -= d;
+      if (key === 'arrowright') point.x += d;
+      if (key === 'arrowup') point.y -= d;
+      if (key === 'arrowdown') point.y += d;
+      point.x = fit(point.x, 0, 415);
+      point.y = fit(point.y, 0, 231);
+      updateCursor();
+      return;
+    }
+    if (e.target === canvas && key === 'enter') {
+      e.preventDefault();
+      point ||= { x: 208, y: 116 };
+      if (!e.repeat) remember();
+      deposit(point, activeTool, true);
+      draw();
+      updateCursor();
+      return;
+    }
+    if (key === ' ' && e.target.closest('button,a')) return;
+    const tool = toolDefs.find((t) => t[3].toLowerCase() === key);
+    if (tool) {
+      activeTool = tool[0];
+      selectedItem = null;
+      renderTools();
+      renderLibrary();
+    } else if (key === ' ') {
+      e.preventDefault();
+      playing = !playing;
+      refreshPlayback();
+    } else if (key === '.') $('step').click();
+    else if (key === '[' || key === ']') {
+      e.preventDefault();
+      setSize(radius + (key === ']' ? 1 : -1));
+    } else if (key === 'f') fullscreen();
+    else if (key === 'r') rulesDialog();
+    else if (key === 'escape') $('world-panel').classList.remove('full-window');
+  }
+  document.querySelectorAll('[data-icon]').forEach((el) => (el.outerHTML = icon(el.dataset.icon)));
+  $('brand-mark').src = MatterArt.logo();
+  const fav = document.createElement('link');
+  fav.rel = 'icon';
+  fav.href = MatterArt.logo();
+  document.head.append(fav);
+  $('new-world').onclick = newWorldDialog;
+  $('save-world').onclick = saveWorld;
+  $('help').onclick = help;
+  $('quick-pick').innerHTML =
+    [...new Set(elements.slice(1).map((m) => m.category))]
+      .map(
+        (cat) =>
+          '<optgroup label="' +
+          escape(cat) +
+          '">' +
+          choices(
+            elements
+              .slice(1)
+              .filter((m) => m.category === cat)
+              .map((m) => [m.id, m.name]),
+            selected,
+          ) +
+          '</optgroup>',
+      )
+      .join('') +
+    '<optgroup label="工程与生命">' +
+    choices(
+      MatterSystems.items.map((it) => ['item-' + it.id, it.name]),
+      '',
+    ) +
+    '</optgroup>';
+  $('quick-pick').onchange = (e) => {
+    const val = e.target.value;
+    if (val.startsWith('item-')) {
+      selectedItem = val.slice(5);
+      libraryTab = 'devices';
+      activeTool = 'brush';
+      renderTools();
+      renderLibrary();
+    } else selectMaterial(Number(val));
+  };
+  $('undo').onclick = () => undo();
+  $('sound').onclick = () => {
+    sound = !sound;
+    $('sound').innerHTML = icon(sound ? 'volume-2' : 'volume-x');
+    const label = sound ? '关闭音效' : '开启音效';
+    $('sound').title = label;
+    $('sound').setAttribute('aria-label', label);
+    tone();
+  };
+  $('play').onclick = () => {
+    playing = !playing;
+    refreshPlayback();
+  };
+  $('step').onclick = () => {
+    playing = false;
+    stepWorld();
+    draw();
+    refreshPlayback();
+    updateHUD();
+  };
+  $('speed').onclick = () => {
+    const cycle = [0.5, 1, 2];
+    speed = cycle[(cycle.indexOf(speed) + 1) % cycle.length];
+    refreshPlayback();
+  };
+  $('rules').onclick = rulesDialog;
+  $('fullscreen').onclick = fullscreen;
+  $('mission-hud').onclick = () => (activeMission ? taskDialog(activeMission.id) : rulesDialog());
+  $('brush-size').oninput = (e) => setSize(Number(e.target.value));
+  $('brush-smaller').onclick = () => setSize(radius - 1);
+  $('brush-larger').onclick = () => setSize(radius + 1);
+  $('search-toggle').onclick = () => {
+    const area = $('element-search');
+    if (!area.hidden) {
+      $('search-close').click();
+      return;
+    }
+    area.hidden = false;
+    $('search-input').focus();
+  };
+  $('search-close').onclick = () => {
+    $('element-search').hidden = true;
+    query = '';
+    $('search-input').value = '';
+    renderLibrary();
+  };
+  $('search-input').oninput = (e) => {
+    query = e.target.value;
+    renderLibrary();
+    document.querySelector('.material-scroll').scrollTop = 0;
+  };
+  $('import-file').onchange = importFile;
+  document.addEventListener('click', onAction);
+  document.addEventListener('keydown', shortcuts);
+  window.addEventListener('hashchange', () => {
+    const next = location.hash.slice(1) || 'sandbox';
+    if (next !== view) showView(next, false);
+  });
+  createWorld('hanging', 1729, 'sandbox', '浮光群岛');
+  renderTools();
+  renderLibrary();
+  renderTasks();
+  setSize(5);
+  showView(location.hash.slice(1) || 'sandbox', false);
   requestAnimationFrame(frame);
 })();
