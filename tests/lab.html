@@ -60,4 +60,22 @@ engine.onDiscover=id=>{
 };
 showGuide();
 </script>
+<script src="../systems.js"></script>
+<script>
+const session=new MatterSystems.Session(engine,'sandbox',512);
+const install=document.createElement('select');
+install.setAttribute('aria-label','设施或生物');
+install.add(new Option('使用物质工具',''));
+for(const item of MatterSystems.items)install.add(new Option(item.name,item.id));
+el('extensions').append(install);
+const useTool=apply, discoverReaction=engine.onDiscover;
+apply=(x,y,id,tool)=>{
+  if(tool==='erase')session.remove(x,y);
+  if(install.value&&tool==='brush')session.place(install.value,x,y);else useTool(x,y,id,tool);
+};
+engine.onDiscover=id=>{discoverReaction(id);session.observe(id);};
+advance=()=>{engine.step();session.step();};
+draw=()=>{engine.render();engine.ctx.putImageData(engine.frame,0,0);session.draw(engine.ctx);};
+draw();
+</script>
 </html>
