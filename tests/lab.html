@@ -34,4 +34,30 @@ el('play').onclick=()=>{running=!running;el('play').textContent=running?'暂停'
 el('step').onclick=()=>{running=false;el('play').textContent='继续';advance();draw();};
 setInterval(()=>{if(running&&!document.hidden){advance();draw();}},1000/30);
 </script>
+<script>
+const key='matterseed.lab.discoveries';
+const tracked=new Set(JSON.parse(localStorage.getItem(key)||'[]'));
+const tools=document.createElement('select');
+tools.setAttribute('aria-label','工具');
+for(const [id,label] of [['brush','绘制'],['erase','擦除'],['sample','取样'],['heat','加热'],['cool','冷却']])tools.add(new Option(label,id));
+tools.onchange=()=>{action=tools.value;};
+el('extensions').append(tools);
+const physicalPaint=apply;
+apply=(x,y,id,tool)=>{
+  if(tool==='sample'){const sample=engine.sample(x,y);if(sample)material.value=String(sample);}
+  else physicalPaint(x,y,id,tool);
+};
+const guide=document.createElement('details'), heading=document.createElement('summary'), list=document.createElement('ul');
+guide.append(heading,list);document.body.append(guide);
+function showGuide(){
+  heading.textContent='反应图鉴 · '+tracked.size+' / '+MatterSim.recipes.length;
+  list.replaceChildren(...MatterSim.recipes.map(r=>{const line=document.createElement('li');line.textContent=(tracked.has(r.id)?'已发现 · ':'待探索 · ')+r.name+'：'+r.description;return line;}));
+}
+engine.onDiscover=id=>{
+  if(tracked.has(id))return;
+  tracked.add(id);localStorage.setItem(key,JSON.stringify([...tracked]));
+  el('observation').textContent='已发现 · '+MatterSim.recipes.find(r=>r.id===id).name;showGuide();
+};
+showGuide();
+</script>
 </html>

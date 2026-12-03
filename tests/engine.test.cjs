@@ -1,0 +1,254 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+global.window = {};
+require('../catalog.js');
+require('../engine.js');
+require('../landscape.js');
+const {Engine, elements, recipes} = window.MatterSim;
+
+function world(width = 24, height = 18, seed = 512, callback = () => {}) {
+  const ctx = {
+    drawImage() {},
+    putImageData(frame) { this.frame = frame; },
+    getImageData() { return {data: new Uint8ClampedArray(width * height * 4)}; }
+  };
+  const canvas = {getContext: () => ctx};
+  const scene = {width, height, seed, cells: new Uint8Array(width * height), colors: new Uint32Array(width * height)};
+  return new Engine(canvas, scene, callback);
+}
+
+function advance(engine, steps) {
+  for (let i = 0; i < steps; i++) engine.step();
+}
+
+function memoryCanvas() {
+  const context = {
+    createImageData(w, h) { return {data: new Uint8ClampedArray(w * h * 4)}; },
+    getImageData() { return {data: this.image.data.slice()}; },
+    putImageData(image) { this.image = image; },
+    drawImage(background) { this.image = background.getContext('2d').image; }
+  };
+  return {getContext: () => context};
+}
+
+test('each paintable material has an ID, properties and at least one described use', () => {
+  assert.equal(elements.length, 201);
+  for (const [i, element] of elements.entries()) {
+    assert.equal(element.id, i);
+    assert.ok(element.name && element.english && element.category && element.state && element.description);
+    assert.match(element.color, /^#[0-9a-f]{6}$/i);
+  }
+  assert.equal(new Set(recipes.map(recipe => recipe.id)).size, recipes.length);
+  for (const recipe of recipes) {
+    assert.ok(recipe.inputs.every(i => elements[i]));
+    assert.ok(elements[recipe.output]);
+  }
+});
+
+test('powder falls, slides to the floor, and keeps its individual color', () => {
+  const sim = world();
+  for (let x = 0; x < sim.width; x++) sim.paint(x, 12, 0, 3);
+  sim.paint(12, 1, 0, 1);
+  const color = sim.colors[sim.width + 12];
+  advance(sim, 30);
+  assert.equal(sim.sample(12, 11), 1);
+  assert.equal(sim.sample(12, 12), 3);
+  assert.equal(sim.colors[11 * sim.width + 12], color);
+  sim.paint(12, 12, 0, 0, 'erase');
+  advance(sim, 15);
+  assert.equal(sim.sample(12, 17), 1);
+});
+
+test('identical terrain seeds reproduce editable scene pixels; an idle valley preserves them', () => {
+  global.document = {createElement: memoryCanvas};
+  const generate = seed => window.MatterLandscape.generate('valley', 416, 232, seed);
+  const scene = generate(1006);
+  const second = generate(1006);
+  assert.deepEqual(second.cells, scene.cells);
+  assert.deepEqual(second.colors, scene.colors);
+  assert.notDeepEqual(generate(1009).cells, scene.cells);
+  assert.throws(() => generate(-1), /种子/);
+  const sim = new Engine(memoryCanvas(), scene);
+  advance(sim, 600);
+  assert.deepEqual(sim.cells, scene.cells);
+  assert.deepEqual(sim.colors, scene.colors);
+  const rock = sim.cells.indexOf(3), y = Math.floor(rock / sim.width);
+  assert.notEqual(rock, -1);
+  sim.paint(rock % sim.width, y, 0, 0, 'erase');
+  sim.render();
+  assert.equal(sim.sample(rock % sim.width, y), 0);
+  assert.equal(sim.pixels[rock], sim.backdrop[rock]);
+});
+
+test('painting clips to boundaries, honors resource quota, and only charges changed targets', () => {
+  const sim = world();
+  assert.equal(sim.paint(0, 0, 3, 3, 'brush', 4), 4);
+  assert.equal(sim.cells.filter(id => id === 3).length, 4);
+  assert.equal(sim.paint(0, 0, 0, 7), 0);
+  assert.equal(sim.paint(-8, 0, 3, 1), 0);
+  assert.equal(sim.paint(0, 0, 3, 0, 'erase', 2), 2);
+  assert.equal(sim.sample(-1, 0), 0);
+  assert.equal(sim.sample(sim.width, 0), 0);
+});
+
+test('connected water columns equalize through a buried U-pipe and preserve their volume', () => {
+  const sim = world(20, 20);
+  for (let y = 2; y <= 15; y++) {
+    sim.paint(4, y, 0, 3);
+    sim.paint(12, y, 0, 3);
+    if (y < 14) { sim.paint(6, y, 0, 3); sim.paint(10, y, 0, 3); }
+  }
+  for (let x = 4; x <= 12; x++) {
+    sim.paint(x, 15, 0, 3);
+    if (x >= 6 && x <= 10) sim.paint(x, 13, 0, 3);
+  }
+  for (let x = 5; x <= 11; x++) sim.paint(x, 14, 0, 2);
+  for (let y = 6; y < 14; y++) sim.paint(5, y, 0, 2);
+  advance(sim, 50);
+  assert.equal(sim.cells.filter(id => id === 2).length, 15);
+  for (const x of [5, 11]) {
+    assert.equal(sim.sample(x, 9), 0);
+    assert.equal(sim.sample(x, 10), 2);
+  }
+});
+
+test('water sinks below oil and rising gas cannot cross a solid ceiling', () => {
+  const sim = world(11, 12);
+  for (let y = 0; y < 12; y++) for (const x of [4, 6]) sim.paint(x, y, 0, 3);
+  sim.paint(5, 11, 0, 3);
+  sim.paint(5, 3, 0, 3);
+  sim.paint(5, 10, 0, 11);
+  sim.paint(5, 8, 0, 2);
+  sim.paint(5, 7, 0, 20);
+  advance(sim, 12);
+  assert.equal(sim.sample(5, 10), 2);
+  assert.equal(sim.sample(5, 9), 11);
+  assert.equal(sim.sample(5, 4), 20);
+});
+
+test('clear and zero-gravity settings permit stable experiments; gravity and snow change results', () => {
+  const sim = world();
+  sim.rules.gravity = 0;
+  sim.paint(4, 2, 0, 1);
+  advance(sim, 6);
+  assert.equal(sim.sample(4, 2), 1);
+  sim.rules.gravity = .5;
+  advance(sim, 4);
+  assert.equal(sim.sample(4, 4), 1);
+  sim.rules.gravity = 2;
+  sim.step();
+  assert.equal(sim.sample(4, 6), 1);
+  sim.rules.weather = 'snow';
+  advance(sim, 12);
+  assert.ok(sim.cells.some(id => id === 17));
+});
+
+test('adjacent matter reacts, continuously unlocks repeat attempts and allows multi-step chains', () => {
+  const seen = [];
+  const sim = world(42, 26, 27, id => seen.push(id));
+  sim.rules.gravity = 0;
+  sim.paint(3, 3, 0, 9);
+  sim.paint(4, 3, 0, 2);
+  sim.step();
+  assert.ok(seen.includes('quench'));
+  assert.ok(sim.cells.includes(23));
+  assert.ok(sim.cells.includes(12));
+  sim.paint(11, 4, 0, 9);
+  sim.paint(12, 4, 0, 2);
+  sim.step();
+  assert.equal(seen.filter(key => key === 'quench').length, 2);
+  sim.paint(20, 20, 0, 40);
+  sim.paint(21, 20, 0, 43);
+  advance(sim, 60);
+  assert.ok(seen.includes('decompose'));
+  sim.paint(19, 20, 0, 2);
+  advance(sim, 10);
+  assert.ok(seen.includes('soilcycle'));
+  sim.paint(20, 19, 0, 7);
+  advance(sim, 2);
+  assert.ok(seen.includes('bloom'));
+  assert.ok(sim.cells.includes(38));
+});
+
+test('cloud, rain and steam form a playable water cycle', () => {
+  const seen = [];
+  const sim = world(40, 30, 2, id => seen.push(id));
+  sim.paint(8, 16, 0, 2);
+  sim.paint(8, 16, 0, 0, 'heat');
+  for (let n = 0; n < 200 && !seen.includes('cloud'); n++) sim.step();
+  assert.ok(seen.includes('boil') && seen.includes('cloud'));
+  const cloudIndex = sim.cells.indexOf(47);
+  const x = cloudIndex % sim.width, y = Math.floor(cloudIndex / sim.width);
+  sim.paint(x === 0 ? x + 1 : x - 1, y, 0, 12);
+  advance(sim, 18);
+  assert.ok(seen.includes('saturate') && seen.includes('rainfall'));
+  assert.ok(sim.cells.includes(2));
+});
+
+test('all 48 core journal entries can be observed using their listed materials or tools', () => {
+  const base = recipes.filter(recipe => recipe.inputs.every(id => id <= 52));
+  assert.equal(base.length, 48);
+  for (const recipe of base) {
+    const seen = [];
+    const sim = world(18, 18, 31, id => seen.push(id));
+    sim.rules.gravity = 0;
+    const x = 8, y = recipe.id === 'cloud' ? 1 : 12;
+    const a = y * sim.width + x, b = a + 1;
+    if (recipe.id === 'mossbed') sim.paint(x + 1, y + 1, 0, 3);
+    for (let trial = 0; trial < 250 && !seen.includes(recipe.id); trial++) {
+      sim.write(a, recipe.inputs[0]);
+      if (recipe.inputs.length > 1) sim.write(b, recipe.inputs[1]);
+      if (recipe.id === 'conduction') sim.paint(x, y, 0, 0, 'heat');
+      if (recipe.id === 'freeze' || recipe.id === 'basalt') sim.paint(x, y, 0, 0, 'cool');
+      advance(sim, 3);
+    }
+    assert.ok(seen.includes(recipe.id), recipe.id);
+  }
+});
+
+test('an independently restored branch reproduces RNG, cell colors, matter and rules', () => {
+  const source = world();
+  source.rules.weather = 'rain';
+  source.rules.growth = 2;
+  source.paint(8, 2, 2, 1);
+  source.paint(15, 7, 2, 12);
+  advance(source, 11);
+  const snap = JSON.parse(JSON.stringify(source.snapshot()));
+  const copy = world(24, 18, 900);
+  copy.restore(snap);
+  assert.deepEqual(copy.snapshot(), snap);
+  advance(source, 36);
+  advance(copy, 36);
+  assert.deepEqual(copy.snapshot(), source.snapshot());
+  copy.rules.weather = 'snow';
+  advance(source, 20);
+  advance(copy, 20);
+  assert.notEqual(copy.snapshot().data, source.snapshot().data);
+});
+
+test('rejects malformed seeds, corrupted material runs and incompatible dimensions atomically', () => {
+  for (const seed of ['7', -4, NaN, Infinity, .5, 2 ** 32]) assert.throws(() => world(6, 5, seed), /种子/);
+  const sim = world();
+  sim.paint(5, 4, 0, 2);
+  const initial = sim.snapshot();
+  for (const patch of [{seed: -1}, {seed: '7'}, {tick: .5}, {width: 6}, {data: 'bad'},
+    {rules: {gravity: 14, growth: 1, weather: 'rain'}},
+    {data: Buffer.from([1, 0, 255]).toString('base64')}]) {
+    assert.throws(() => sim.restore({...initial, ...patch}));
+    assert.deepEqual(sim.snapshot(), initial);
+  }
+});
+
+test('every catalog contact can be triggered by its actual pair in isolation', () => {
+  for (const reaction of window.MatterCatalog.reactions) {
+    const seen = [];
+    const sim = world(7, 7, 512, id => seen.push(id));
+    sim.rules.gravity = 0;
+    sim.paint(3, 3, 0, reaction.inputs[0]);
+    sim.paint(4, 3, 0, reaction.inputs[1]);
+    sim.step();
+    assert.ok(seen.includes(reaction.id), reaction.id);
+  }
+});
