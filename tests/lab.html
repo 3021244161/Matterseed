@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Matterseed · 模拟验收台</title>
+<style>
+:root{color-scheme:dark;font:15px system-ui}body{max-width:860px;margin:auto;padding:12px;background:#171821}h1{font-size:22px}canvas{width:100%;height:auto;display:block;image-rendering:pixelated;touch-action:none;background:#233640}label,button,select{margin:4px}button,select{font:inherit}output{display:block;padding:8px}
+</style>
+<h1>Matterseed 模拟验收台</h1>
+<p>选择物质或工具，在画布中拖动。右键挖掘地形。</p>
+<label>物质<select id="material"></select></label><label>笔刷半径<input id="radius" type="range" min="1" max="16" value="3"></label>
+<button id="play">暂停</button><button id="step">运行一步</button>
+<div id="extensions"></div>
+<canvas id="grid" width="416" height="232"></canvas><output id="observation" aria-live="polite"></output>
+<script src="../catalog.js"></script><script src="../landscape.js"></script><script src="../engine.js"></script>
+<script>
+'use strict';
+const el=id=>document.getElementById(id);
+const grid=el('grid'), material=el('material'), scene=MatterLandscape.generate('valley',416,232,512);
+const engine=new MatterSim.Engine(grid,scene);
+let running=true, action='brush', painting=false;
+let apply=(x,y,id,tool)=>engine.paint(x,y,Number(el('radius').value),id,tool);
+let advance=()=>engine.step(), draw=()=>engine.render();
+for(const m of MatterSim.elements.slice(1))material.add(new Option(m.name,m.id));
+function trace(e){
+  const box=grid.getBoundingClientRect(),x=Math.floor((e.clientX-box.left)/box.width*416),y=Math.floor((e.clientY-box.top)/box.height*232);
+  apply(x,y,Number(material.value),e.buttons===2?'erase':action);draw();
+}
+grid.oncontextmenu=e=>e.preventDefault();
+grid.onpointerdown=e=>{painting=true;grid.setPointerCapture(e.pointerId);trace(e);};
+grid.onpointermove=e=>{if(painting)trace(e);};
+grid.onpointerup=grid.onpointercancel=()=>{painting=false;};
+el('play').onclick=()=>{running=!running;el('play').textContent=running?'暂停':'继续';};
+el('step').onclick=()=>{running=false;el('play').textContent='继续';advance();draw();};
+setInterval(()=>{if(running&&!document.hidden){advance();draw();}},1000/30);
+</script>
+</html>

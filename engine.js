@@ -1,0 +1,777 @@
+/* Matterseed's editable matter grid. Each cell owns its material and its pixel color. */
+(() => {
+  'use strict';
+
+  const AIR = 0, SAND = 1, WATER = 2, STONE = 3, SOIL = 4, WOOD = 5;
+  const FIRE = 6, SEED = 7, LEAF = 8, LAVA = 9, ICE = 10, OIL = 11;
+  const STEAM = 12, SALT = 13, CRYSTAL = 14, MUD = 15, ASH = 16;
+  const SNOW = 17, MOSS = 18, GLASS = 19, SMOKE = 20, EMBER = 21;
+  const CLAY = 22, OBSIDIAN = 23, METAL = 24;
+  const GRAVEL = 25, CHALK = 26, SANDSTONE = 27, LIMESTONE = 28, COAL = 29, CHARCOAL = 30;
+  const RUST = 31, COPPER = 32, IRON = 33, MOLTEN = 34, BRINE = 35, SPRING = 36;
+  const LOAM = 37, FLOWER = 38, ALGAE = 39, LITTER = 40, COMPOST = 41, SPORE = 42;
+  const MYCELIUM = 43, PEAT = 44, WAX_LIQUID = 45, WAX = 46, CLOUD = 47, RAINCLOUD = 48;
+  const SPORE_DUST = 49, CERAMIC = 50, PUMICE = 51, BASALT = 52;
+
+  const records = [
+    ['空气', 'Air', '气体', '气体', '可容纳其他物质的空间。', '91b7c8'],
+    ['沙子', 'Sand', '地质', '颗粒', '细小的砂砾会沿坡面堆积。接触熔岩时，沙粒会熔成玻璃。', 'dfba73 f7d798 cfa160 eac67e'],
+    ['水', 'Water', '液体', '液体', '沿地势流向低处，可以滋养种子、浸软泥土，也能冷却熔岩。', '4ba9df 61b7dc 399aca 51b1db'],
+    ['岩石', 'Stone', '地质', '固体', '坚硬的基岩适合搭建堤坝，也能支撑悬空的地层。', '8592a2 a6b2be 788895 657484'],
+    ['泥土', 'Soil', '地质', '固体', '富含养分的土层。水会渗进裸露的土壤，形成缓慢流动的泥浆。', '936747 a5744d 81563c 72503d'],
+    ['木材', 'Wood', '生命', '固体', '树干可以搭桥、分流。遇火后，它会留下发热的余烬。', 'a37145 c09054 98603b 795237'],
+    ['火焰', 'Fire', '能量', '能量', '短暂跃动的火苗。靠近木材或油面时，会引燃相邻的燃料。', 'ffa94d f9d873 f98737 f05c36'],
+    ['种子', 'Seed', '生命', '颗粒', '会随重力落下的种粒。让水触到种子，观察第一簇嫩叶展开。', 'a4ad60 c7ca7f 878e49 ac9957'],
+    ['绿叶', 'Leaf', '生命', '固体', '柔软的绿色叶片。可以用它延展树冠，或观察林冠上的火势。', '77a953 8cb75a 639c52 52834b'],
+    ['熔岩', 'Lava', '液体', '液体', '缓慢移动的灼热岩浆。遇水骤冷成黑曜石，也能将沙子熔成玻璃。', 'fa753c ff9f42 e64e37 fbc45e'],
+    ['冰', 'Ice', '地质', '固体', '冻结的水可以铺成冰桥。用热量融冰，也可以让盐在冰面开出水路。', '91d5e4 b9e9ee 86cadf 73b9d1'],
+    ['油', 'Oil', '液体', '液体', '轻盈的油会浮在水面。火焰可以沿相连的油层传播。', '977444 b18d52 806442 685539'],
+    ['蒸汽', 'Steam', '气体', '气体', '温热的水汽向上漂浮，遇冰会凝结成水滴。', 'c5dce0 d3e6e5 adced8 bad4dc'],
+    ['盐', 'Salt', '地质', '颗粒', '细白的晶粒能够融化冰雪，重新释放液态水。', 'e3dddd f9f1e3 d3d0d9 e8e6d8'],
+    ['水晶', 'Crystal', '地质', '固体', '带有棱面的晶体。在水汽中，它的边缘会结出新的晶簇。', 'ac8ce0 cca4ed 9671c9 8065b3'],
+    ['泥浆', 'Mud', '液体', '黏液', '浸水的土壤会缓缓淌落，遇火烘干后会形成黏土。', '8c6a4b a07c54 795c47 765942'],
+    ['灰烬', 'Ash', '地质', '颗粒', '燃烧留下的轻灰会随坡堆积，遇水沉降为泥浆。', '959094 aba6a5 807e86 696b75'],
+    ['雪', 'Snow', '地质', '颗粒', '松软的白色晶粒会轻轻飘落，受热后重新融为水。', 'e4f3f1 f2f6ed d0e7ec c3dee5'],
+    ['苔藓', 'Moss', '生命', '固体', '细密的绿色植被。附近有水时，它能沿岩面长出新的绒毯。', '8ba768 a0b76e 729556 648457'],
+    ['玻璃', 'Glass', '地质', '固体', '由熔融沙粒形成的透亮固体，适合给水渠筑起边墙。', 'a5d5ca c7e5d9 87beb7 73aba8'],
+    ['烟', 'Smoke', '气体', '气体', '燃烧产生的轻烟会上浮、扩散并逐渐消散。', '837e90 95909d 756f85 686677'],
+    ['余烬', 'Ember', '能量', '固体', '缓慢冷却的炭火，仍能点燃枝叶。用水可以让它熄灭。', 'de7953 f19a62 b65d4a 854a45'],
+    ['黏土', 'Clay', '地质', '固体', '泥浆烘干后留下的紧实土块。在熔岩旁烧结为坚固的岩石。', 'bc8265 d29a77 ab755e 986754'],
+    ['黑曜石', 'Obsidian', '地质', '固体', '熔岩急速冷却形成的深色岩石，断面带有细微紫光。', '6b5c80 847391 5b536e 48445d'],
+    ['金属', 'Metal', '地质', '固体', '金属能传热。试着加热一段金属条，再观察另一端的冰块。', 'aab2bc c6cbd1 909ba8 778391'],
+    ['砾石', 'Gravel', '地质', '颗粒', '粗重的石粒会沉入水底，与细沙压实成砂岩。', '979087 b3a698 847e79 736f6e'],
+    ['粉笔灰', 'Chalk dust', '地质', '颗粒', '细白的矿物粉末会在水中沉积，渐渐结出石灰岩。', 'e5ddcc f0e9d4 d0c9be c3c2b8'],
+    ['砂岩', 'Sandstone', '地质', '固体', '颗粒胶结成的岩石，水沿其边缘流动时可冲刷出细沙。', 'c5956c dcb384 b38361 a97b5c'],
+    ['石灰岩', 'Limestone', '地质', '固体', '富含矿物的浅色岩层，可以把流经表面的清水转成矿泉水。', 'c4bba3 d4ceb8 aea78e b9b29b'],
+    ['煤', 'Coal', '地质', '固体', '地层中的黑色燃料。接触热源后会缓慢燃成余烬。', '454a54 5c5e6a 383e48 4c4d58'],
+    ['木炭', 'Charcoal', '地质', '颗粒', '疏松的黑色炭粒会滚落堆积，也可以过滤矿泉水。', '55505a 65626a 47434c 393a41'],
+    ['锈', 'Rust', '地质', '颗粒', '潮湿铁面掉下的锈屑。熔岩能够把锈屑熔成金属液。', 'b46443 cb7a51 a0543b 8c4d38'],
+    ['铜', 'Copper', '地质', '固体', '红色的导热金属。用它把热量从火边传到远处的冰块。', 'c68966 d89c77 b47a5d a26349'],
+    ['铁', 'Iron', '地质', '固体', '可导热的深灰金属，接触盐水时会从表面开始生锈。', '8d98a5 adb4bb 75818d 626f7d'],
+    ['熔融金属', 'Molten metal', '液体', '液体', '炽亮而沉重的金属液。遇到水时会骤然凝固。', 'ffc77e ffe1a1 f6ae67 ef8f52'],
+    ['盐水', 'Brine', '液体', '液体', '溶有盐分的水比淡水更重。用热量蒸干它，可重新收集盐。', '669dbd 78adc7 5691b6 4985aa'],
+    ['矿泉水', 'Mineral water', '液体', '液体', '流经石灰岩的清水，在晶体旁能沉淀出新的矿物。', '72bfb6 88cec0 67b4b0 589f9f'],
+    ['肥土', 'Loam', '生命', '固体', '由湿润堆肥形成的黑土。让种子落在上面，就能开出花朵。', '715a41 896d49 624e3c 594938'],
+    ['花', 'Flower', '生命', '固体', '生长在肥土上的花瓣。浇水后，花朵会散出下一代种子。', 'e69cb1 f1bbbe d883a0 c9718e'],
+    ['藻', 'Algae', '生命', '固体', '可以在淡水边缘延伸的绿色藻群，离开水体并加热后会枯萎。', '64a37c 79b187 52906f 458768'],
+    ['枯叶', 'Leaf litter', '生命', '颗粒', '落下的叶片可以燃烧，也能在菌丝附近慢慢分解成堆肥。', 'bd9156 d5a664 aa794d 976748'],
+    ['堆肥', 'Compost', '生命', '颗粒', '碎叶分解留下的有机颗粒，吸水后会成为可供花芽生长的肥土。', '806449 927755 73563e 624c3c'],
+    ['孢子', 'Spore', '生命', '颗粒', '落在潮湿泥土上的微小孢子会萌发出菌丝。', 'c0ac8e d3c1a0 ae9985 a18c77'],
+    ['菌丝', 'Mycelium', '生命', '固体', '浅色的细密菌丝会分解邻近枯叶，并在水汽中散出孢子尘。', 'd4c2ae e3d4be c8b6ab b7a599'],
+    ['泥炭', 'Peat', '地质', '固体', '长期浸透的有机层。烘热这些深色土块，会留下可燃的炭粒。', '655740 7c684c 584b3b 4b4338'],
+    ['熔蜡', 'Molten wax', '液体', '液体', '温热的蜡会慢慢流动，在冰面上凝成固态蜂蜡。', 'e8b86d f2ca82 dba45e ca9453'],
+    ['蜂蜡', 'Beeswax', '地质', '固体', '受热时会融化，可反复熔铸出不同形状。', 'e9c480 f4d99b dcb674 c8a164'],
+    ['白云', 'Cloud', '气体', '气体', '缓慢漂移的云团会收集蒸汽，饱和后凝成雨云。', 'e0ece9 f4f4e8 d4e3e6 c3d7dd'],
+    ['雨云', 'Rain cloud', '气体', '气体', '沉重的云团会向下方释放水滴，降雨后逐渐消散。', '9cafb8 b2c1c6 8a9dae 8797a8'],
+    ['孢子尘', 'Spore dust', '气体', '气体', '轻盈的孢子尘在空中漂浮，触到水珠时沉降为孢子。', 'c4c889 dbd9a1 afba79 a1af71'],
+    ['陶瓷', 'Ceramic', '地质', '固体', '将泥料靠着灼热的金属烧制，可得到坚固的陶瓷壁。', 'c9a991 e2c8ac b99582 a78778'],
+    ['浮石', 'Pumice', '地质', '颗粒', '多孔的轻石会落在水面。在熔岩中会重新熔融。', 'a5a39d bdbbb0 969490 838486'],
+    ['玄武岩', 'Basalt', '地质', '固体', '熔岩冷却留下的深色基岩，适合修筑岩壁和水池。', '636975 79808b 565c69 4a525d']
+  ];
+  const extras = window.MatterCatalog || {materials: [], reactions: []};
+  for (const material of extras.materials) {
+    if (material.id !== records.length || material.id > 255) throw new Error('扩展材质编号不连续');
+    records.push([material.name, material.english, material.category, material.state,
+      material.description, material.swatches.join(' ')]);
+  }
+  const pack = (r, g, b) => (r | (g << 8) | (b << 16) | (255 << 24)) >>> 0;
+  const parse = hex => pack(parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16));
+  const palettes = records.map(row => row[5].split(' ').map(parse));
+  const elements = records.map(([name, english, category, state, description, swatches], id) => ({
+    id, name, english, category, state, description, color: '#' + swatches.split(' ')[0]
+  }));
+
+  const recipes = [
+    ['germination', '种子萌发', [SEED, WATER], LEAF, '让水接触一粒种子，幼苗就会探出新叶。'],
+    ['quench', '熔岩骤冷', [LAVA, WATER], OBSIDIAN, '把水引到熔岩旁，骤冷的熔岩会结成黑曜石并放出蒸汽。'],
+    ['vitrify', '熔沙成玻', [SAND, LAVA], GLASS, '让流沙落到熔岩表面，沙粒会熔结成玻璃。'],
+    ['loam', '土壤吸水', [SOIL, WATER], MUD, '让水渗进泥土，观察土壤变成黏稠的泥浆。'],
+    ['boil', '沸腾', [WATER, FIRE], STEAM, '接触火焰或持续加热时，液态水会变成上升的蒸汽。'],
+    ['condense', '冷凝', [STEAM, ICE], WATER, '在蒸汽上方放置冰层，收集凝结的水滴。'],
+    ['thaw', '春融', [ICE, FIRE], WATER, '用火焰或加热工具融开冰块，让水重新流淌。'],
+    ['freeze', '结冰', [WATER], ICE, '用冷却工具轻扫水面，形成坚实的冰层。'],
+    ['brine', '盐融冰雪', [SALT, ICE], WATER, '把细盐洒在冰块或积雪上，融出一条水道。'],
+    ['char', '木材炭化', [WOOD, FIRE], EMBER, '点燃一块木材，它会先变成仍有热度的余烬。'],
+    ['oilfire', '油面燃烧', [OIL, FIRE], FIRE, '让火苗接触油面，火焰会顺着相邻的油层蔓延。'],
+    ['extinguish', '余烬熄灭', [EMBER, WATER], ASH, '用水浇熄余烬，留下灰烬和一缕蒸汽。'],
+    ['dry', '烘干泥浆', [MUD, FIRE], CLAY, '在火边烘干泥浆，软泥会逐渐定形成黏土。'],
+    ['kiln', '黏土烧结', [CLAY, LAVA], STONE, '让黏土与熔岩接触，高热会将它烧结成岩石。'],
+    ['settle', '灰烬沉降', [ASH, WATER], MUD, '用水冲洗灰烬，让它沉降成一层泥浆。'],
+    ['crystallize', '水晶增生', [CRYSTAL, STEAM], CRYSTAL, '将蒸汽送到晶体边缘，水汽会析出一簇新晶体。'],
+    ['mossbed', '苔毯扩张', [MOSS, WATER], MOSS, '将水引到紧邻岩石的苔藓边，让新苔沿石面长出。'],
+    ['conduction', '金属导热', [METAL, ICE], WATER, '加热金属的一端，让沿金属传来的热量融化冰块。'],
+    ['lithify', '砂砾胶结', [GRAVEL, SAND], SANDSTONE, '将沙子倾倒在砾石间，让颗粒挤压胶结。'],
+    ['erode', '水蚀砂岩', [SANDSTONE, WATER], SAND, '水流能从砂岩边缘慢慢剥落砂砾。'],
+    ['chalkbed', '石灰沉积', [CHALK, WATER], LIMESTONE, '把粉笔灰放入水中，沉积出一片浅白岩层。'],
+    ['mineralize', '矿泉出露', [LIMESTONE, WATER], SPRING, '让水贴着石灰岩流动，溶入细微的矿物。'],
+    ['filter', '木炭过滤', [CHARCOAL, SPRING], WATER, '让矿泉水通过木炭层，滤出清水。'],
+    ['dissolve', '盐晶溶解', [SALT, WATER], BRINE, '将盐投入水中，观察淡水变为盐水。'],
+    ['saltpan', '盐田结晶', [BRINE, FIRE], SALT, '加热盐水，蒸发水分后重新取得盐晶。'],
+    ['oxidize', '盐水锈蚀', [IRON, BRINE], RUST, '用盐水浸润铁块，使铁表面逐步锈蚀。'],
+    ['smelt', '矿砂熔融', [RUST, LAVA], MOLTEN, '将锈屑投入熔岩，加热成明亮的金属液。'],
+    ['cast', '金属铸形', [MOLTEN, WATER], IRON, '让水接触熔融金属，冷却成铁。'],
+    ['coalbed', '煤层发热', [COAL, FIRE], EMBER, '使煤层接触火源，得到持久的炽热余烬。'],
+    ['soilcycle', '堆肥还土', [COMPOST, WATER], LOAM, '让堆肥吸水，形成适合开花的肥土。'],
+    ['bloom', '沃土开花', [SEED, LOAM], FLOWER, '让种子落在肥土上，长出带花的新枝。'],
+    ['reseed', '花落成种', [FLOWER, WATER], SEED, '为花朵浇水，使它们结出种子，并留下枯叶。'],
+    ['algae', '藻群繁生', [ALGAE, WATER], ALGAE, '在清水边缘播入藻，观察藻群延伸。'],
+    ['withering', '枝叶凋落', [LEAF, EMBER], LITTER, '将叶片靠近余烬烘干，收集落下的枯叶。'],
+    ['decompose', '林地分解', [LITTER, MYCELIUM], COMPOST, '让枯叶触到菌丝，重新回到土壤循环。'],
+    ['mycelium', '菌丝萌生', [SPORE, MUD], MYCELIUM, '让细小孢子落入潮湿的泥浆。'],
+    ['sporulate', '孢子飞散', [MYCELIUM, STEAM], SPORE_DUST, '温暖的水汽会带起菌丝上的孢子尘。'],
+    ['sporefall', '孢子沉降', [SPORE_DUST, WATER], SPORE, '水珠能够捕集飘浮的孢子尘。'],
+    ['peatbed', '泥炭沉积', [COMPOST, MUD], PEAT, '在泥浆中压入堆肥，形成湿地泥炭。'],
+    ['charcoal', '泥炭炭化', [PEAT, FIRE], CHARCOAL, '用火烘热泥炭，使它炭化。'],
+    ['meltwax', '蜂蜡熔化', [WAX, FIRE], WAX_LIQUID, '加热蜂蜡，让热蜡流入新的形状。'],
+    ['waxcast', '冷凝蜡模', [WAX_LIQUID, ICE], WAX, '用冰冷却熔蜡，将蜡模定形。'],
+    ['cloud', '水汽成云', [STEAM], CLOUD, '露天蒸汽升至高空或逐渐冷却，就会凝成云。'],
+    ['saturate', '云团饱和', [CLOUD, STEAM], RAINCLOUD, '向云团补充蒸汽，形成能够降雨的雨云。'],
+    ['rainfall', '云中落雨', [RAINCLOUD], WATER, '让雨云下方留出空间，接住落下的雨水。'],
+    ['pottery', '陶坯烧制', [CLAY, MOLTEN], CERAMIC, '把黏土贴近熔融金属，用高温将它烧制成陶瓷。'],
+    ['pumice', '气孔浮石', [LAVA, STEAM], PUMICE, '将蒸汽通入熔岩，生成带气孔的轻石。'],
+    ['basalt', '熔岩成岩', [LAVA], BASALT, '使用冷却工具使熔岩凝固，获得玄武岩。']
+  ].map(([id, name, inputs, output, description]) => ({id, name, inputs, output, description}));
+  for (const {id, name, inputs, output, description} of extras.reactions) {
+    recipes.push({id, name, inputs, output, description});
+  }
+
+  const density = new Int8Array(elements.length);
+  const motion = new Uint8Array(elements.length);
+  for (const [type, mass] of [[SAND, 9], [SALT, 9], [ASH, 5], [SEED, 4], [SNOW, 4],
+    [GRAVEL, 11], [CHALK, 7], [CHARCOAL, 5], [RUST, 10], [LITTER, 3], [COMPOST, 8], [SPORE, 4], [PUMICE, 4]]) {
+    density[type] = mass; motion[type] = 1;
+  }
+  for (const [type, mass] of [[MUD, 8], [LAVA, 9], [WATER, 6], [OIL, 3], [MOLTEN, 11],
+    [BRINE, 7], [SPRING, 6], [WAX_LIQUID, 4]]) { density[type] = mass; motion[type] = 2; }
+  for (const type of [STEAM, SMOKE, FIRE, CLOUD, RAINCLOUD, SPORE_DUST]) { density[type] = 1; motion[type] = 3; }
+  for (const {id, density: mass, motion: kind} of extras.materials) { density[id] = mass; motion[id] = kind; }
+  const isGas = id => motion[id] === 3;
+  const isLoose = id => motion[id] === 1;
+  const isLiquid = id => motion[id] === 2;
+  const isMetal = id => id === METAL || id === COPPER || id === IRON;
+  const isHot = id => id === FIRE || id === LAVA || id === EMBER || id === MOLTEN;
+  const isFuel = id => id === WOOD || id === LEAF || id === MOSS || id === SEED || id === OIL;
+  const tint = (c, n) => pack(Math.min(255, (c & 255) + n), Math.min(255, ((c >>> 8) & 255) + n), Math.min(255, ((c >>> 16) & 255) + n));
+  const base64 = bytes => {
+    let str = '';
+    for (let i = 0; i < bytes.length; i += 16384) str += String.fromCharCode(...bytes.subarray(i, i + 16384));
+    return btoa(str);
+  };
+  const LEFT = 0, RIGHT = 1, ABOVE = 2, BELOW = 3;
+  const biology = new Set(['germination', 'mossbed', 'soilcycle', 'bloom', 'reseed', 'algae',
+    'decompose', 'mycelium', 'sporulate', 'peatbed']);
+  const sides = [LEFT, RIGHT, ABOVE, BELOW];
+  const againstRock = (engine, i) => sides.some(dir => engine.cells[engine.neighbor(i, dir)] === STONE);
+  const atSurface = (engine, i) => !engine.cells[engine.neighbor(i, ABOVE)];
+  // First two columns are inputs; the output columns correspond to their locations.
+  // null preserves a catalyst. The optional hook grows a structure or emits a byproduct.
+  const contactRules = [
+    [SAND, LAVA, GLASS, null, 'vitrify'],
+    [WATER, LAVA, STEAM, OBSIDIAN, 'quench'],
+    [WATER, SEED, AIR, null, 'germination', .62, null, (e, a, b) => e.sprout(b)],
+    [SOIL, WATER, MUD, AIR, 'loam', .12],
+    [WATER, FIRE, STEAM, AIR, 'boil'],
+    [STEAM, ICE, WATER, null, 'condense'],
+    [SALT, ICE, AIR, WATER, 'brine'], [SALT, SNOW, AIR, WATER, 'brine'],
+    [WATER, EMBER, STEAM, ASH, 'extinguish'],
+    [ASH, WATER, MUD, AIR, 'settle'],
+    [CRYSTAL, STEAM, null, CRYSTAL, 'crystallize'],
+    [CLAY, LAVA, STONE, null, 'kiln'],
+    [WATER, MOSS, MOSS, null, 'mossbed', .12, againstRock],
+    [GRAVEL, SAND, SANDSTONE, SANDSTONE, 'lithify', .16],
+    [SANDSTONE, WATER, SAND, null, 'erode', .025],
+    [CHALK, WATER, LIMESTONE, AIR, 'chalkbed', .75],
+    [LIMESTONE, WATER, null, SPRING, 'mineralize', .4],
+    [CHARCOAL, SPRING, null, WATER, 'filter'],
+    [SALT, WATER, AIR, BRINE, 'dissolve'],
+    [IRON, BRINE, RUST, WATER, 'oxidize', .08],
+    [RUST, LAVA, MOLTEN, null, 'smelt', .65],
+    [MOLTEN, WATER, IRON, STEAM, 'cast'],
+    [MOLTEN, CLAY, null, CERAMIC, 'pottery'],
+    [COMPOST, WATER, LOAM, AIR, 'soilcycle'],
+    [SEED, LOAM, null, null, 'bloom', .62, null, (e, a) => e.sprout(a, true)],
+    [FLOWER, WATER, LITTER, SEED, 'reseed', .50],
+    [WATER, ALGAE, ALGAE, null, 'algae', .035, atSurface],
+    [LEAF, EMBER, LITTER, null, 'withering'],
+    [LITTER, MYCELIUM, COMPOST, null, 'decompose', .6],
+    [SPORE, MUD, MYCELIUM, null, 'mycelium'],
+    [MYCELIUM, STEAM, null, SPORE_DUST, 'sporulate'],
+    [SPORE_DUST, WATER, SPORE, null, 'sporefall'],
+    [COMPOST, MUD, PEAT, null, 'peatbed', .6],
+    [WAX_LIQUID, ICE, WAX, null, 'waxcast'],
+    [CLOUD, STEAM, RAINCLOUD, AIR, 'saturate'],
+    [LAVA, STEAM, PUMICE, AIR, 'pumice', .35],
+    [LAVA, PUMICE, null, LAVA, null, .05],
+    [SPRING, CRYSTAL, CRYSTAL, null, 'crystallize', .4],
+    [ALGAE, FIRE, LITTER, null, 'withering'],
+  ];
+  for (const hot of [FIRE, EMBER, LAVA]) {
+    for (const [target, replacement, key] of [[ICE, WATER, 'thaw'], [SNOW, WATER, 'thaw'], [MUD, CLAY, 'dry'],
+      [COAL, EMBER, 'coalbed'], [CHARCOAL, EMBER, 'coalbed'], [WAX, WAX_LIQUID, 'meltwax'],
+      [PEAT, CHARCOAL, 'charcoal'], [LITTER, ASH, null], [FLOWER, LITTER, null]]) {
+      contactRules.push([target, hot, replacement, null, key]);
+    }
+    contactRules.push([BRINE, hot, SALT, null, 'saltpan', 1, null, (e, a) => e.vapor(a)]);
+  }
+  for (const {inputs, products, id, chance} of extras.reactions) {
+    contactRules.push([inputs[0], inputs[1], products[0], products[1], id, chance]);
+  }
+  const ruleWidth = elements.length;
+  const contactTable = new Array(ruleWidth * ruleWidth);
+  for (const rule of contactRules) {
+    const [a, b] = rule;
+    contactTable[a * ruleWidth + b] = contactTable[b * ruleWidth + a] = rule;
+  }
+  const defaults = () => ({gravity: 1, weather: 'clear', growth: 1});
+  const validSeed = seed => Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff;
+
+  class Engine {
+    constructor(canvas, scene, onDiscover = () => {}) {
+      this.canvas = canvas;
+      this.width = scene.width || scene.background?.width || 416;
+      this.height = scene.height || scene.background?.height || 232;
+      if (scene.seed !== undefined && !validSeed(scene.seed)) throw new Error('世界种子须为 0 到 4294967295 的整数');
+      const size = this.width * this.height;
+      if (scene.cells.length !== size || scene.colors.length !== size) throw new Error('世界网格尺寸不匹配');
+      canvas.width = this.width;
+      canvas.height = this.height;
+      this.ctx = canvas.getContext('2d', {alpha: false});
+      this.ctx.imageSmoothingEnabled = false;
+      if (scene.background) this.ctx.drawImage(scene.background, 0, 0, this.width, this.height);
+      this.frame = this.ctx.getImageData(0, 0, this.width, this.height);
+      this.pixels = new Uint32Array(this.frame.data.buffer, this.frame.data.byteOffset, size);
+      this.backdrop = this.pixels.slice();
+      this.cells = new Uint8Array(scene.cells);
+      this.colors = new Uint32Array(scene.colors);
+      this.active = new Uint8Array(size);
+      this.created = new Uint8Array(size);
+      this.life = new Uint8Array(size);
+      this.processed = new Uint32Array(size);
+      this.randomState = (Number(scene.seed) >>> 0) || 0x2468ace;
+      this.hasWork = false;
+      this.frameDirty = true;
+      this.lastPhase = -1;
+      this.pressureBudget = 0;
+      this.pressurePass = 0;
+      this.rules = defaults();
+      this.lastGrowth = this.rules.growth;
+      this.tick = 0;
+      this.onDiscover = onDiscover;
+      this.discovered = new Set();
+      for (let i = 0; i < size; i++) {
+        const id = this.cells[i];
+        if (id && !this.colors[i]) this.colors[i] = this.color(id);
+        if (isGas(id) || id === EMBER) {
+          this.active[i] = 1;
+          this.hasWork = true;
+          this.life[i] = this.duration(id);
+        }
+      }
+      this.render();
+    }
+
+    random() {
+      let s = this.randomState;
+      s ^= s << 13;
+      s ^= s >>> 17;
+      s ^= s << 5;
+      this.randomState = s >>> 0;
+      return this.randomState / 4294967296;
+    }
+
+    color(id) {
+      const options = palettes[id];
+      return options[Math.floor(this.random() * options.length)];
+    }
+
+    duration(id) {
+      if (id === FIRE) return 14 + Math.floor(this.random() * 26);
+      if (id === EMBER) return 55 + Math.floor(this.random() * 95);
+      if (id === STEAM || id === SMOKE) return 70 + Math.floor(this.random() * 110);
+      if (id === CLOUD || id === RAINCLOUD) return 60 + Math.floor(this.random() * 65);
+      if (id === SPORE_DUST) return 80 + Math.floor(this.random() * 110);
+      if (isGas(id)) return 90 + Math.floor(this.random() * 140);
+      return 0;
+    }
+
+    neighbor(i, dir) {
+      if (dir === LEFT) return i % this.width === 0 ? -1 : i - 1;
+      if (dir === RIGHT) return i % this.width === this.width - 1 ? -1 : i + 1;
+      if (dir === ABOVE) return i < this.width ? -1 : i - this.width;
+      return i + this.width >= this.cells.length ? -1 : i + this.width;
+    }
+
+    wake(i) {
+      for (let dir = 0; dir < 4; dir++) {
+        const n = this.neighbor(i, dir);
+        if (n >= 0 && this.cells[n]) this.active[n] = 1;
+      }
+    }
+
+    write(i, id, customColor) {
+      if (!Number.isInteger(i) || i < 0 || i >= this.cells.length || !Number.isInteger(id) || !elements[id]) return;
+      this.hasWork = true;
+      this.frameDirty = true;
+      this.cells[i] = id;
+      this.colors[i] = id ? (customColor ?? this.color(id)) : 0;
+      this.created[i] = id ? 1 : 0;
+      this.active[i] = id ? 1 : 0;
+      this.life[i] = this.duration(id);
+      this.processed[i] = this.tick;
+      this.wake(i);
+    }
+
+    unlock(id) {
+      if (!this.discovered.has(id)) {
+        this.discovered.add(id);
+        this.onDiscover(id);
+      }
+    }
+
+    sample(x, y) {
+      x = Math.floor(x);
+      y = Math.floor(y);
+      if (x < 0 || y < 0 || x >= this.width || y >= this.height) return AIR;
+      return this.cells[y * this.width + x];
+    }
+
+    vapor(i, id = STEAM) {
+      const up = this.neighbor(i, ABOVE);
+      if (up < 0) return;
+      const side = this.random() < 0.5 ? LEFT : RIGHT;
+      for (const pos of [up, this.neighbor(up, side), this.neighbor(up, 1 - side)]) {
+        if (pos >= 0 && !this.cells[pos]) {
+          this.write(pos, id);
+          return;
+        }
+      }
+    }
+
+    sprout(i, blossom = false) {
+      if (!this.rules.growth) return;
+      this.write(i, WOOD, pack(122, 137, 66));
+      const x = i % this.width;
+      const y = Math.floor(i / this.width);
+      const height = 3 + Math.floor(this.random() * 4);
+      const lean = this.random() < 0.5 ? -1 : 1;
+      let highest = i;
+      let completed = false;
+      const grow = (gx, gy, id) => {
+        if (gx < 0 || gy < 0 || gx >= this.width || gy >= this.height) return false;
+        const at = gy * this.width + gx;
+        if (this.cells[at] && this.cells[at] !== SEED && this.cells[at] !== WATER) return false;
+        this.write(at, id, id === WOOD ? pack(112, 143, 70) : this.color(LEAF));
+        return true;
+      };
+      for (let n = 1; n <= height; n++) {
+        const gx = x + (n >= height - 1 ? lean : 0);
+        if (!grow(gx, y - n, n === height ? LEAF : WOOD)) break;
+        highest = (y - n) * this.width + gx;
+        if (n === height) {
+          completed = true;
+          if (blossom) this.write(highest, FLOWER);
+        }
+        if (n % 2 === 0) {
+          const d = (n % 4 === 0 ? lean : -lean);
+          grow(gx + d, y - n, LEAF);
+          grow(gx + d * 2, y - n - 1, LEAF);
+        }
+      }
+      if (!completed) this.write(highest, blossom ? FLOWER : LEAF);
+      this.unlock(blossom ? 'bloom' : 'germination');
+    }
+
+    burn(i) {
+      const id = this.cells[i];
+      if (id === OIL) {
+        this.write(i, FIRE);
+        this.life[i] += 24;
+        this.vapor(i, SMOKE);
+        this.unlock('oilfire');
+      } else if (id === WOOD) {
+        this.write(i, EMBER);
+        this.vapor(i, FIRE);
+        this.unlock('char');
+      } else {
+        this.write(i, FIRE);
+      }
+    }
+
+    thermal(i, heat) {
+      const id = this.cells[i];
+      if (!heat) {
+        if (id === WATER) { this.write(i, ICE); this.unlock('freeze'); }
+        else if (id === STEAM) this.write(i, WATER);
+        else if (id === LAVA) { this.write(i, BASALT); this.unlock('basalt'); }
+        else if (id === MOLTEN) this.write(i, IRON);
+        else if (id === WAX_LIQUID) { this.write(i, WAX); this.unlock('waxcast'); }
+        else if (id === CLOUD) this.write(i, RAINCLOUD);
+        else if (id === FIRE) this.write(i, SMOKE);
+        else if (id === EMBER) this.write(i, ASH);
+        else if (isMetal(id)) this.life[i] = 0;
+        return;
+      }
+      if (id === WATER) { this.write(i, STEAM); this.unlock('boil'); }
+      else if (id === ICE || id === SNOW) { this.write(i, WATER); this.unlock('thaw'); }
+      else if (isFuel(id)) this.burn(i);
+      else if (id === MUD) { this.write(i, CLAY); this.unlock('dry'); }
+      else if (isMetal(id)) { this.life[i] = 180; this.active[i] = 1; this.hasWork = true; this.wake(i); }
+      else if (id === BRINE) { this.write(i, SALT); this.vapor(i); this.unlock('saltpan'); }
+      else if (id === SPRING) this.write(i, STEAM);
+      else if (id === WAX) { this.write(i, WAX_LIQUID); this.unlock('meltwax'); }
+      else if (id === PEAT) { this.write(i, CHARCOAL); this.unlock('charcoal'); }
+      else if (id === COAL || id === CHARCOAL) { this.write(i, EMBER); this.unlock('coalbed'); }
+      else if (id === ALGAE || id === FLOWER) { this.write(i, LITTER); this.unlock('withering'); }
+    }
+
+    paint(x, y, radius, id, tool = 'brush', maxChanges = Infinity) {
+      x = Math.round(x);
+      y = Math.round(y);
+      radius = Math.max(0, Math.min(64, Number(radius) || 0));
+      if (!Number.isFinite(x + y) || !elements[id] || !(maxChanges > 0)) return 0;
+      let changed = 0;
+      const x0 = Math.max(0, Math.ceil(x - radius)), x1 = Math.min(this.width - 1, Math.floor(x + radius));
+      const y0 = Math.max(0, Math.ceil(y - radius)), y1 = Math.min(this.height - 1, Math.floor(y + radius));
+      for (let gy = y0; gy <= y1; gy++) for (let gx = x0; gx <= x1; gx++) {
+        if ((gx - x) ** 2 + (gy - y) ** 2 > radius ** 2) continue;
+        const i = gy * this.width + gx;
+        const current = this.cells[i];
+        const oldLife = this.life[i];
+        if (tool === 'erase' || (id === AIR && tool === 'brush')) {
+          if (current !== AIR) this.write(i, AIR);
+        } else if (tool === 'heat' || tool === 'cool') {
+          this.thermal(i, tool === 'heat');
+        } else if (tool === 'brush') {
+          if (current === AIR || (isGas(current) && current !== id)) this.write(i, id);
+          else if (id === FIRE && isFuel(current)) this.burn(i);
+          else if (id === SEED && current === WATER) this.sprout(i);
+          else if (id === WATER && current === SEED) this.sprout(i);
+        }
+        if (current !== this.cells[i] || oldLife !== this.life[i]) changed++;
+        if (changed >= maxChanges) return changed;
+      }
+      return changed;
+    }
+
+    react(first, second) {
+      if (second < 0 || !this.cells[second]) return false;
+      const low = this.cells[first], high = this.cells[second];
+      if (isMetal(low) && isMetal(high)) {
+        if (this.life[first] > this.life[second] + 5) {
+          this.life[second] = this.life[first] - 5;
+          this.active[second] = 1;
+        }
+        return false;
+      }
+      if (!this.created[first] && !this.created[second] && !this.life[first] && !this.life[second]) return false;
+      const rule = contactTable[low * ruleWidth + high];
+      if (rule) {
+        const [source, , nextA, nextB, key, chance = 1, condition, effect] = rule;
+        const a = low === source ? first : second;
+        const b = low === source ? second : first;
+        const rate = biology.has(key) ? this.rules.growth : 1;
+        if (!rate || condition && !condition(this, a, b)) return false;
+        if (chance * rate < 1 && this.random() >= chance * rate) {
+          this.retryContact = true;
+          return false;
+        }
+        if (nextA !== null) this.write(a, nextA);
+        if (nextB !== null) this.write(b, nextB);
+        if (effect) effect(this, a, b);
+        if (key) this.unlock(key);
+        return true;
+      }
+      const hot = isHot(low) ? first : isHot(high) ? second : -1;
+      if (hot >= 0) {
+        const target = hot === first ? second : first;
+        if (isFuel(this.cells[target])) this.burn(target);
+        else if (isMetal(this.cells[target])) { this.life[target] = 180; this.active[target] = 1; }
+        else return false;
+        return true;
+      }
+      const conductor = isMetal(low) ? first : isMetal(high) ? second : -1;
+      if (conductor >= 0 && this.life[conductor] > 45) {
+        const target = conductor === first ? second : first;
+        if (this.cells[target] !== ICE && this.cells[target] !== SNOW) return false;
+        this.write(target, WATER); this.life[conductor] -= 18; this.unlock('conduction');
+        return true;
+      }
+      return false;
+    }
+
+    swap(from, to) {
+      const cells = this.cells, colors = this.colors, life = this.life, created = this.created;
+      const id = cells[to], color = colors[to], time = life[to], made = created[to];
+      cells[to] = cells[from]; colors[to] = colors[from]; life[to] = life[from]; created[to] = created[from];
+      cells[from] = id; colors[from] = color; life[from] = time; created[from] = made;
+      this.active[to] = 1;
+      this.frameDirty = true;
+      this.lastMoved = to;
+      this.active[from] = id ? 1 : 0;
+      this.processed[from] = this.processed[to] = this.tick;
+      this.wake(from);
+      this.wake(to);
+    }
+
+    canSink(id, to) {
+      if (to < 0) return false;
+      const other = this.cells[to];
+      return !other || density[id] > density[other] && (isLiquid(other) || isGas(other));
+    }
+
+    equalize(i, id) {
+      // Transfer one surface cell through a connected liquid column. This lets
+      // two open arms of a U-shaped pipe settle to the same height without
+      // moving (or recoloring) the entire reservoir every frame.
+      const w = this.width, cells = this.cells;
+      if (i < w || cells[i - w] || cells[i + w] !== id) return false;
+      if (this.pressureBudget <= 0) { this.retryContact = true; return false; }
+      this.pressureBudget--;
+      if (!this.pressureSeen) {
+        this.pressureSeen = new Uint32Array(cells.length);
+        this.pressureQueue = new Uint32Array(Math.min(cells.length, 1536));
+      }
+      this.pressurePass = (this.pressurePass + 1) >>> 0;
+      if (!this.pressurePass) { this.pressureSeen.fill(0); this.pressurePass = 1; }
+      const seen = this.pressureSeen, queue = this.pressureQueue, pass = this.pressurePass;
+      const minimumTarget = (Math.floor(i / w) + 1) * w;
+      seen[i] = pass;
+      queue[0] = i;
+      let tail = 1;
+      for (let head = 0; head < tail; head++) {
+        const here = queue[head], top = here - w;
+        if (top >= minimumTarget && !cells[top]) { this.swap(i, top); return true; }
+        for (let dir = 0; dir < 4 && tail < queue.length; dir++) {
+          const next = this.neighbor(here, dir);
+          if (next >= 0 && cells[next] === id && seen[next] !== pass) {
+            seen[next] = pass;
+            queue[tail++] = next;
+          }
+        }
+      }
+      return false;
+    }
+
+    flow(i, id, side) {
+      const below = this.neighbor(i, BELOW);
+      if (this.canSink(id, below)) { this.swap(i, below); return true; }
+      for (let n = 0; n < 2; n++) {
+        const lateral = this.neighbor(i, n ? 1 - side : side);
+        if (lateral < 0 || below < 0) continue;
+        const diagonal = this.neighbor(lateral, BELOW);
+        // Solid corners seal a chamber even when only a single pixel thick.
+        const sideOpen = this.cells[lateral] === id || this.canSink(id, lateral);
+        if (sideOpen && this.canSink(id, diagonal)) {
+          this.swap(i, diagonal);
+          return true;
+        }
+      }
+      if (!isLiquid(id)) return false;
+      for (let n = 0; n < 2; n++) {
+        const lateral = this.neighbor(i, n ? 1 - side : side);
+        if (lateral >= 0 && (!this.cells[lateral] || isGas(this.cells[lateral]))) {
+          this.swap(i, lateral);
+          return true;
+        }
+      }
+      if (id === WATER || id === BRINE || id === SPRING || id === OIL) return this.equalize(i, id);
+      return false;
+    }
+
+    gas(i, id, side) {
+      if (id === RAINCLOUD || id === CLOUD) {
+        if (this.life[i] > 0) this.life[i]--;
+        if (id === RAINCLOUD && this.tick % 6 === 0) {
+          const below = this.neighbor(i, BELOW);
+          if (below >= 0 && !this.cells[below]) { this.write(below, WATER); this.unlock('rainfall'); }
+        }
+        if (!this.life[i]) { this.write(i, AIR); return; }
+        if (this.tick % 8 === 0) {
+          const drift = this.neighbor(i, RIGHT);
+          if (drift >= 0 && !this.cells[drift]) this.swap(i, drift);
+        }
+        return;
+      }
+      if (id === STEAM && (this.life[i] <= 2 || (i < this.width * 3 && this.random() < .22))) {
+        this.write(i, CLOUD); this.unlock('cloud'); return;
+      }
+      if (id === SPORE_DUST && this.life[i] <= 1) { this.write(i, SPORE); return; }
+      if (this.life[i] === 0 || (i < this.width && this.random() < .2)) {
+        const result = id === FIRE && this.random() < .22 ? SMOKE : id === SPORE_DUST ? SPORE : AIR;
+        this.write(i, result);
+        return;
+      }
+      this.life[i]--;
+      if (id === FIRE && this.random() < .57) return;
+      const above = this.neighbor(i, ABOVE);
+      const lateral = this.neighbor(i, side);
+      const diagonal = lateral >= 0 ? this.neighbor(lateral, ABOVE) : -1;
+      const drift = this.random() < .28;
+      for (const target of drift ? [diagonal, above, lateral] : [above, diagonal, lateral]) {
+        if (target >= 0 && this.cells[target] === AIR) { this.swap(i, target); return; }
+      }
+    }
+
+    update(i) {
+      const id = this.cells[i];
+      if (!id) return;
+      this.processed[i] = this.tick;
+      this.retryContact = false;
+      const side = this.random() < .5 ? LEFT : RIGHT;
+      const start = Math.floor(this.random() * 4);
+      for (let n = 0; n < 4; n++) {
+        if (this.react(i, this.neighbor(i, (start + n) % 4)) && this.cells[i] !== id) return;
+      }
+      if (isGas(id)) { this.gas(i, id, side); return; }
+      if (id === EMBER) {
+        if (!this.life[i]) this.write(i, ASH);
+        else {
+          this.life[i]--;
+          if (this.random() < .025) this.vapor(i, FIRE);
+        }
+        return;
+      }
+      if (isMetal(id) && this.life[i] > 0) { this.life[i]--; return; }
+      if ((id === LAVA || id === MOLTEN) && this.tick % 4 ||
+        (id === MUD || id === WAX_LIQUID) && this.tick % 3 || id === SNOW && this.tick % 2) return;
+      if (isLoose(id) || isLiquid(id)) {
+        if (this.rules.gravity === 0 || (this.rules.gravity === .5 && this.tick % 2)) return;
+        if (this.flow(i, id, side)) {
+          if (this.rules.gravity === 2) this.flow(this.lastMoved, id, side);
+          return;
+        }
+      }
+      this.active[i] = this.retryContact ? 1 : 0;
+    }
+
+    step() {
+      this.tick = (this.tick + 1) >>> 0;
+      this.discovered.clear();
+      this.pressureBudget = 3;
+      if (!this.tick) { this.processed.fill(0); this.tick = 1; }
+      if (this.lastGrowth !== this.rules.growth) {
+        this.lastGrowth = this.rules.growth;
+        for (let i = 0; i < this.cells.length; i++) {
+          if (this.created[i]) { this.active[i] = 1; this.hasWork = true; }
+        }
+      }
+      if (this.rules.weather !== 'clear' && this.tick % 3 === 0) {
+        const precipitation = this.rules.weather === 'snow' ? SNOW : WATER;
+        for (let n = 0; n < Math.max(1, Math.round(this.width / 100)); n++) {
+          const x = Math.floor(this.random() * this.width);
+          if (!this.cells[x]) this.write(x, precipitation);
+        }
+      }
+      if (!this.hasWork) return;
+      this.hasWork = false;
+      for (let y = this.height - 1; y >= 0; y--) {
+        const row = y * this.width;
+        const forward = ((this.tick + y) & 1) === 0;
+        let i = forward ? row : row + this.width - 1;
+        const increment = forward ? 1 : -1;
+        for (let x = 0; x < this.width; x++, i += increment) {
+          if (this.active[i]) {
+            this.hasWork = true;
+            if (this.processed[i] !== this.tick) this.update(i);
+          }
+        }
+      }
+    }
+
+    render() {
+      const w = this.width, phase = Math.floor(this.tick / 4);
+      if (!this.frameDirty && this.lastPhase === phase) return;
+      this.lastPhase = phase;
+      this.frameDirty = false;
+      this.pixels.set(this.backdrop);
+      for (let i = 0; i < this.cells.length; i++) {
+        const id = this.cells[i];
+        if (!id) continue;
+        let color = this.colors[i];
+        if ((id === WATER || id === SPRING || id === BRINE) && i >= w && !this.cells[i - w]) {
+          const wave = (i + phase) % 43;
+          if (wave < 3) color = tint(color, wave === 1 ? 28 : 15);
+        } else if (id === FIRE || id === EMBER || id === LAVA || id === MOLTEN) {
+          if (((i * 7 + phase) % 17) < 3) color = tint(color, 22);
+        } else if (isMetal(id) && this.life[i] > 20) {
+          color = pack(Math.min(255, (color & 255) + this.life[i] / 2), color >>> 8 & 255, (color >>> 16 & 255) * .84);
+        } else if (isGas(id)) {
+          const bg = this.backdrop[i];
+          const opacity = .32 + Math.min(1, this.life[i] / 65) * .41;
+          color = pack((color & 255) * opacity + (bg & 255) * (1 - opacity),
+            (color >>> 8 & 255) * opacity + (bg >>> 8 & 255) * (1 - opacity),
+            (color >>> 16 & 255) * opacity + (bg >>> 16 & 255) * (1 - opacity));
+        }
+        this.pixels[i] = color;
+      }
+      this.ctx.putImageData(this.frame, 0, 0);
+    }
+
+    snapshot() {
+      // Run-length encode contiguous cells, including authored colors and material state.
+      const bytes = [];
+      const cells = this.cells, colors = this.colors;
+      for (let i = 0; i < cells.length;) {
+        let end = i + 1;
+        while (end < cells.length && end - i < 65535 && cells[end] === cells[i] &&
+          (!cells[i] || colors[end] === colors[i] && this.life[end] === this.life[i] &&
+            this.created[end] === this.created[i] && this.active[end] === this.active[i])) end++;
+        const run = end - i;
+        bytes.push(run & 255, run >> 8, cells[i]);
+        if (cells[i]) bytes.push(colors[i] & 255, colors[i] >>> 8 & 255, colors[i] >>> 16 & 255,
+          this.life[i], this.active[i] | this.created[i] << 1);
+        i = end;
+      }
+      return {version: 1, width: this.width, height: this.height, tick: this.tick,
+        seed: this.randomState, rules: {...this.rules}, lastGrowth: this.lastGrowth, data: base64(Uint8Array.from(bytes))};
+    }
+
+    restore(snapshot) {
+      if (!snapshot || snapshot.version !== 1 || !validSeed(snapshot.seed) || !validSeed(snapshot.tick) ||
+        snapshot.width !== this.width || snapshot.height !== this.height ||
+        typeof snapshot.data !== 'string' || snapshot.data.length > this.cells.length * 12) throw new Error('存档与当前世界不兼容');
+      if ((snapshot.lastGrowth !== undefined && ![0, 1, 2].includes(snapshot.lastGrowth)) ||
+        snapshot.rules !== undefined && (!snapshot.rules || ![0, .5, 1, 2].includes(snapshot.rules.gravity) ||
+        !['clear', 'rain', 'snow'].includes(snapshot.rules.weather) || ![0, 1, 2].includes(snapshot.rules.growth))) {
+        throw new Error('存档中的世界规则无效');
+      }
+      const bytes = Uint8Array.from(atob(snapshot.data), c => c.charCodeAt(0));
+      const size = this.cells.length;
+      const cells = new Uint8Array(size), colors = new Uint32Array(size), life = new Uint8Array(size);
+      const active = new Uint8Array(size), created = new Uint8Array(size);
+      let i = 0, pos = 0;
+      while (pos < bytes.length) {
+        if (pos + 3 > bytes.length) throw new Error('存档数据不完整');
+        const run = bytes[pos++] | bytes[pos++] << 8;
+        const id = bytes[pos++];
+        const end = i + run;
+        if (id >= elements.length || !run || end > size) throw new Error('存档中的粒子无效');
+        if (id) {
+          if (pos + 5 > bytes.length) throw new Error('存档数据不完整');
+          const color = pack(bytes[pos++], bytes[pos++], bytes[pos++]);
+          const lifetime = bytes[pos++], flags = bytes[pos++];
+          if (flags > 3) throw new Error('存档中的粒子状态无效');
+          cells.fill(id, i, end); colors.fill(color, i, end); life.fill(lifetime, i, end);
+          active.fill(flags & 1, i, end); created.fill(flags >> 1 & 1, i, end);
+        }
+        i = end;
+      }
+      if (i !== size) throw new Error('存档中的世界尺寸不正确');
+      this.cells = cells; this.colors = colors; this.life = life; this.active = active; this.created = created;
+      this.tick = snapshot.tick >>> 0;
+      this.randomState = (snapshot.seed >>> 0) || 0x2468ace;
+      this.hasWork = active.includes(1);
+      this.frameDirty = true;
+      this.rules = defaults();
+      if ([0, .5, 1, 2].includes(snapshot.rules?.gravity)) this.rules.gravity = snapshot.rules.gravity;
+      if (['clear', 'rain', 'snow'].includes(snapshot.rules?.weather)) this.rules.weather = snapshot.rules.weather;
+      if ([0, 1, 2].includes(snapshot.rules?.growth)) this.rules.growth = snapshot.rules.growth;
+      this.lastGrowth = snapshot.lastGrowth ?? this.rules.growth;
+      this.discovered.clear();
+      this.processed.fill(0);
+      this.render();
+    }
+  }
+
+  window.MatterSim = {Engine, elements, recipes};
+})();
