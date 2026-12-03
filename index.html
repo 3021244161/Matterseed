@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#101116">
+  <title>Matterseed 万物之种 · 沙盒工作台</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="assets/icons.js"></script>
+  <script defer src="sprites.js"></script>
+  <script defer src="landscape.js"></script>
+  <script defer src="catalog.js"></script>
+  <script defer src="engine.js"></script>
+  <script defer src="systems.js"></script>
+  <script defer src="seeds.js"></script>
+  <script defer src="workbench.js"></script>
+</head>
+<body>
+  <header class="site-head">
+    <div class="head-inner">
+      <a class="brand" href="#sandbox" aria-label="Matterseed 万物之种">
+        <img id="brand-mark" width="38" height="38" alt=""><strong>Matterseed</strong><span>万物之种</span>
+      </a>
+      <nav class="main-nav" aria-label="主导航">
+        <button data-nav="sandbox" class="active" aria-label="沙盒工作台"><i data-icon="layers"></i><span>沙盒工作台</span></button>
+        <button data-nav="journal" aria-label="反应图鉴"><i data-icon="book-open"></i><span>反应图鉴</span></button>
+        <button data-nav="worlds" aria-label="世界种子"><i data-icon="archive"></i><span>世界种子</span></button>
+      </nav>
+      <div class="head-actions">
+        <button id="sound" class="icon-button" aria-label="开启音效" title="开启音效"><i data-icon="volume-x"></i></button>
+        <span class="separator"></span>
+        <button id="help" class="help-button" aria-label="操作指南"><i data-icon="help-circle"></i><span>操作指南</span></button>
+      </div>
+    </div>
+  </header>
+  <main class="app">
+    <section id="sandbox-view">
+      <header class="page-title">
+        <div><h1>沙盒工作台</h1><p>绘制元素，改变环境，观察你的世界如何演化。</p></div>
+        <div class="actions"><button class="button" id="new-world"><i data-icon="plus"></i>新建世界</button><button class="button primary" id="save-world"><i data-icon="save"></i>保存种子</button></div>
+      </header>
+      <div class="workspace">
+        <section class="world-panel panel" id="world-panel" aria-label="世界模拟">
+          <div class="world-toolbar">
+            <div class="world-identity"><i data-icon="map"></i><strong id="world-name">浮光群岛</strong><span class="run-state" id="run-state"><b></b>运行中</span></div>
+            <div class="play-controls">
+              <button id="undo" class="icon-button" title="撤销（Ctrl+Z）" aria-label="撤销"><i data-icon="rotate-ccw"></i></button>
+              <button id="play" class="icon-button" title="暂停（空格）" aria-label="暂停模拟"><i data-icon="pause"></i></button>
+              <button id="step" class="icon-button" title="单步模拟（.）" aria-label="单步模拟"><i data-icon="skip-forward"></i></button>
+              <button id="speed" class="speed" title="切换模拟速度">1×</button>
+              <span class="separator"></span>
+              <button id="rules" class="icon-button" title="世界规则" aria-label="世界规则"><i data-icon="sliders"></i></button>
+              <button id="fullscreen" class="icon-button" title="全屏（F）" aria-label="全屏世界"><i data-icon="maximize"></i></button>
+            </div>
+          </div>
+          <div class="viewport" id="viewport">
+            <canvas width="416" height="232" id="world" tabindex="0" aria-label="可绘制世界。方向键移动笔刷，回车放置元素。"></canvas>
+            <div class="brush-cursor" id="brush-cursor"></div>
+            <div class="world-hud"><span class="reticle"></span><span id="world-coords">416 × 232</span></div>
+            <label class="quick-palette"><span>放置</span><select id="quick-pick" aria-label="全屏选材"></select></label>
+            <button id="mission-hud" class="mission-hud" title="查看当前目标" hidden></button>
+          </div>
+          <div class="tools">
+            <div class="tool-group"><div class="control-label">绘制工具</div><div class="tool-list" id="tools"></div></div>
+            <div class="brush-group"><div class="control-label"><label for="brush-size">笔刷大小</label><output id="brush-value" for="brush-size">5 px</output></div>
+              <div class="brush-controls"><button id="brush-smaller" class="mini" aria-label="减小笔刷"><i data-icon="minus"></i></button><input id="brush-size" type="range" min="1" max="20" value="5"><button id="brush-larger" class="mini" aria-label="增大笔刷"><i data-icon="plus"></i></button></div>
+            </div>
+          </div>
+        </section>
+        <aside class="library panel">
+          <div class="library-head"><div><i data-icon="grid"></i><h2>元素库</h2><span class="count" id="material-count"></span></div><button id="search-toggle" class="icon-button" aria-label="搜索元素" title="搜索元素"><i data-icon="search"></i></button></div>
+          <div class="library-tabs" id="library-tabs" aria-label="放置类型"></div>
+          <div class="element-search" id="element-search" hidden><i data-icon="search"></i><input type="search" id="search-input" placeholder="搜索元素名称…" aria-label="元素名称"><button id="search-close" class="mini" aria-label="关闭搜索"><i data-icon="x"></i></button></div>
+          <div class="filters" id="filters" aria-label="元素分类"></div>
+          <div class="material-scroll"><div class="material-grid" id="materials"></div></div>
+          <section id="selection" class="selection" aria-label="当前元素"></section>
+        </aside>
+      </div>
+      <section class="experiments">
+        <div class="section-head"><div><i data-icon="compass"></i><h2>探索实验</h2></div><button class="text-button" data-nav="journal">查看反应图鉴<i data-icon="arrow-right"></i></button></div>
+        <div id="experiment-list" class="experiment-list"></div>
+      </section>
+    </section>
+    <section id="journal-view" hidden></section>
+    <section id="worlds-view" hidden></section>
+  </main>
+  <dialog id="dialog" class="dialog" aria-labelledby="dialog-title"><div id="dialog-content"></div></dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <input id="import-file" type="file" accept=".json,application/json" hidden>
+</body>
+</html>

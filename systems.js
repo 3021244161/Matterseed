@@ -228,7 +228,7 @@
       if(a.type==='pollinator'){
         const bed=this.nearest(x,y,5,(id,px,py)=>ground.has(id)&&this.free(px,py-1));
         this.nectarSites.set(x+y*this.width,this.tick+96);
-        if(bed&&this.write(bed[0],bed[1]-1,7))this.counters.pollinated++;
+        if(this.engine.rules.growth>0&&bed&&this.write(bed[0],bed[1]-1,7))this.counters.pollinated++;
       }else this.write(x,y,0);
       a.energy=Math.min(140,a.energy+23);this.counters.fed++;
     }
@@ -240,7 +240,8 @@
       this.stock-=4;this.homes.push({id:this.nextId++,x:pos[0],y:pos[1]});this.counters.homesBuilt++;
     }
     moveAgent(a){
-      if(a.cooldown>0)a.cooldown--;
+      const growth=this.engine.rules.growth;
+      if(a.cooldown>0)a.cooldown=Math.max(0,a.cooldown-growth);
       a.age++;
       a.energy-=a.age%3===0?1:0;
       if(hazard.has(this.read(a.x,a.y))||hazard.has(this.read(a.x,a.y+1)))a.energy-=15;
@@ -251,7 +252,7 @@
       if(!target&&builder){
         target=this.nearest(a.x,a.y,a.genes.sight,(id,x,y)=>wood.has(id)&&y>=a.y-5&&y<=a.y+2);intent='wood';this.build(a);
       }
-      if(!builder&&!a.cooldown&&a.energy>=95&&this.agents.length<maxAgents){
+      if(growth>0&&!builder&&!a.cooldown&&a.energy>=95&&this.agents.length<maxAgents){
         const partner=this.agents.find(o=>o!==a&&o.type===a.type&&o.energy>=80&&!o.cooldown&&Math.hypot(o.x-a.x,o.y-a.y)<=a.genes.sight*2);
         if(partner){target=[partner.x,partner.y];intent='mate';}
       }
@@ -270,7 +271,7 @@
         if(!target && this.random()<.10)a.heading*=-1;
         this.moveLand(a,target?Math.sign(target[0]-a.x):a.heading);
       }
-      if(a.cooldown||a.energy<90||this.agents.length>=maxAgents)return;
+      if(!growth||a.cooldown||a.energy<90||this.agents.length>=maxAgents)return;
       if(builder&&(!this.homes.length||this.agents.filter(o=>o.type==='resident').length>=this.homes.length*4))return;
       const mate=this.agents.find(o=>o!==a&&o.type===a.type&&!o.cooldown&&o.energy>=80&&Math.hypot(o.x-a.x,o.y-a.y)<=a.genes.sight);
       if(!mate)return;
@@ -314,7 +315,12 @@
     }
     step(){
       this.tick++;
-      for(const [site,ripe] of this.nectarSites)if(ripe<=this.tick)this.nectarSites.delete(site);
+      for(const [site,ripe] of this.nectarSites){
+        // Keep a serializable absolute deadline while applying the live growth rate.
+        const next=ripe+1-this.engine.rules.growth;
+        if(next<=this.tick)this.nectarSites.delete(site);
+        else if(next!==ripe)this.nectarSites.set(site,next);
+      }
       if(this.tick%4===0)this.powerDevices();
       if(this.event&&this.tick%5===0)this.weatherPulse();
       for(const a of this.agents.slice())if((this.tick+a.id)%(9-a.genes.agility)===0)this.moveAgent(a);

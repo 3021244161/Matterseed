@@ -1,0 +1,258 @@
+"""Browser acceptance of the actual UI, including file:// and static HTTP.
+Run: python -m unittest discover -s tests -p test_browser.py -v
+Set MATTERSEED_BROWSER to use an installed Chromium executable.
+"""
+import base64
+import functools
+import http.server
+import json
+import os
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+
+from playwright.sync_api import sync_playwright, expect
+
+
+ROOT = Path(os.environ.get("MATTERSEED_WEB_ROOT", Path(__file__).resolve().parents[1]))
+
+
+class QuietHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+def decode_cells(snapshot):
+    data = base64.b64decode(snapshot["data"], validate=True)
+    cells = bytearray()
+    pos = 0
+    while pos < len(data):
+        count = data[pos] + data[pos + 1] * 256
+        material = data[pos + 2]
+        cells.extend(bytes([material]) * count)
+        pos += 8 if material else 3
+    assert len(cells) == snapshot["width"] * snapshot["height"]
+    return cells
+
+
+class BrowserAcceptance(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.playwright = sync_playwright().start()
+        executable = os.environ.get("MATTERSEED_BROWSER")
+        if not executable:
+            for path in [r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"]:
+                if Path(path).exists():
+                    executable = path
+                    break
+        cls.browser = cls.playwright.chromium.launch(executable_path=executable, headless=True)
+        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(QuietHandler, directory=str(ROOT)))
+        cls.worker = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.worker.start()
+        cls.url = f"http://127.0.0.1:{cls.server.server_port}/index.html"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close()
+        cls.playwright.stop()
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def setUp(self):
+        self.ctx = self.browser.new_context(viewport={"width": 1280, "height": 900}, accept_downloads=True)
+        self.pg = self.ctx.new_page()
+        self.errors = []
+        self.pg.on("pageerror", lambda err: self.errors.append(str(err)))
+        self.pg.set_default_timeout(5000)
+        self.pg.goto(self.url)
+        expect(self.pg.locator("[data-material]")).to_have_count(200)
+
+    def tearDown(self):
+        self.ctx.close()
+        self.assertEqual(self.errors, [])
+
+    def click(self, selector):
+        self.pg.locator(selector).first.click()
+
+    def navigate(self, name):
+        self.click(f'.main-nav [data-nav="{name}"]')
+
+    def new(self, mode="sandbox", preset="empty", name="Test seed"):
+        self.navigate("sandbox")
+        self.click("#new-world")
+        self.click(f'[data-mode="{mode}"]')
+        self.pg.select_option("#biome", preset)
+        self.pg.fill("#new-name", name)
+        self.click("#new-form [type=submit]")
+        expect(self.pg.locator("#world-name")).to_have_text(name)
+        self.click("#play")
+        expect(self.pg.locator("#play")).to_have_attribute("aria-label", "继续模拟")
+
+    def point(self, x, y, action="click"):
+        box = self.pg.locator("#world").bounding_box()
+        pos = {"x": (x+.5)/416*box["width"], "y": (y+.5)/232*box["height"]}
+        getattr(self.pg.locator("#world"), action)(position=pos)
+
+    def snapshot(self):
+        self.navigate("worlds")
+        with self.pg.expect_download() as dl:
+            self.click("#export-current")
+        return json.loads(Path(dl.value.path()).read_text(encoding="utf8"))
+
+    def test_01_material_input_tools_undo_and_guides(self):
+        self.new()
+        self.click("#search-toggle")
+        self.pg.fill("#search-input", "水晶")
+        expect(self.pg.locator('[data-material="14"]')).to_be_visible()
+        self.click('[data-material="14"]')
+        self.point(115, 70)
+        seed = self.snapshot()
+        cells = decode_cells(seed["engine"])
+        self.assertEqual(cells[70*416+115], 14)
+        self.navigate("sandbox")
+        self.click("#undo")
+        self.assertEqual(sum(decode_cells(self.snapshot()["engine"])), 0)
+        self.navigate("sandbox")
+        self.pg.keyboard.press("Control+y")
+        self.assertIn(14, decode_cells(self.snapshot()["engine"]))
+        self.navigate("sandbox")
+        self.click('[data-tool="sample"]')
+        self.point(115, 70)
+        expect(self.pg.locator("#selection strong")).to_have_text("水晶")
+        self.click('[data-tool="erase"]')
+        self.point(115, 70)
+        self.assertEqual(sum(decode_cells(self.snapshot()["engine"])), 0)
+        self.navigate("sandbox"); self.click("#help")
+        expect(self.pg.locator("dialog")).to_be_visible()
+        self.pg.keyboard.press("Escape")
+        self.click("#brush-larger")
+        expect(self.pg.locator("#brush-value")).to_contain_text("6")
+
+    def test_02_challenge_and_journal_observe_real_reactions(self):
+        self.new()
+        self.click('[data-task="forge"]')
+        self.click("#begin-task")
+        self.click("#rules")
+        self.pg.select_option("#gravity", "0")
+        self.click("#apply-rules")
+        self.click('[data-material="9"]'); self.point(120, 65)
+        self.click('[data-material="2"]'); self.point(127, 65)
+        for _ in range(4):
+            self.click("#step")
+        expect(self.pg.locator("#mission-hud")).to_contain_text("2/2")
+        self.click('[data-material="9"]'); self.point(180, 65)
+        self.click('[data-material="1"]'); self.point(187, 65)
+        for _ in range(4):
+            self.click("#step")
+        expect(self.pg.locator("#mission-hud")).to_be_hidden()
+        seed = self.snapshot()
+        self.assertIn("forge", seed["completed"])
+        self.assertTrue({"quench","vitrify"} <= set(seed["discoveries"]))
+        self.navigate("journal"); self.click('[data-journal-filter="known"]')
+        expect(self.pg.locator('[data-recipe="quench"]')).to_have_count(1)
+        self.click('[data-recipe="quench"]')
+        self.click('[data-pick-recipe="9"]')
+        expect(self.pg.locator("#selection strong")).to_have_text("熔岩")
+
+    def test_03_seeds_branch_download_import_and_corrupt_data(self):
+        self.new("survival", "valley", "Branch A")
+        self.click("#rules"); self.pg.select_option("#weather","rain"); self.click("#apply-rules")
+        self.point(160, 20)
+        self.click('[data-library="devices"]');self.click('[data-item="generator"]');self.point(200,55)
+        self.click("#step")
+        original=self.snapshot()
+        self.assertLess(original["systems"]["budget"],480)
+        self.assertEqual(original["systems"]["devices"][0]["type"],"generator")
+        self.assertEqual(original["engine"]["rules"]["weather"],"rain")
+        self.navigate("sandbox");self.click("#save-world")
+        expect(self.pg.locator("#toast")).to_contain_text("已保存")
+        self.navigate("worlds")
+        expect(self.pg.locator(".world-card")).to_have_count(1)
+        self.click('[data-save-action="branch"]');self.click("#confirm-load")
+        fork=self.snapshot()
+        self.assertEqual(original["engine"],fork["engine"])
+        self.assertEqual(original["systems"],fork["systems"])
+        self.assertTrue(fork["parent"])
+        self.navigate("sandbox");self.click("#rules");self.pg.select_option("#weather","snow");self.click("#apply-rules")
+        self.click("#step");self.click("#save-world")
+        self.navigate("worlds");expect(self.pg.locator(".world-card")).to_have_count(2)
+        self.click("#compare");expect(self.pg.locator("#compare-view-a")).to_contain_text("降雪")
+        expect(self.pg.locator("#compare-view-b")).to_contain_text("降雨");self.click("#dialog-close")
+        self.pg.reload();expect(self.pg.locator(".world-card")).to_have_count(2)
+        self.pg.set_input_files("#import-file", {"name":"ok.matterseed.json","mimeType":"application/json","buffer":json.dumps(original).encode()})
+        expect(self.pg.locator(".world-card")).to_have_count(3)
+        broken={**original,"engine":{**original["engine"],"data":"AAAA"}}
+        self.pg.set_input_files("#import-file", {"name":"bad.json","mimeType":"application/json","buffer":json.dumps(broken).encode()})
+        expect(self.pg.locator("#toast")).to_contain_text("导入失败")
+        expect(self.pg.locator(".world-card")).to_have_count(3)
+        self.click('[data-save-action="delete"]');self.click("#confirm-delete")
+        expect(self.pg.locator(".world-card")).to_have_count(2)
+
+    def test_04_six_modes_goals_and_hazards(self):
+        for mode in ["sandbox","lab","survival","challenge","genesis","civilization"]:
+            self.new(mode,"valley",mode)
+            if mode != "sandbox":
+                self.click("#mission-hud")
+                self.assertGreater(self.pg.locator(".goal-row").count(),0)
+            else:
+                self.click("#rules")
+            self.click('[data-disaster="cold"]')
+            seed=self.snapshot()
+            self.assertEqual(seed["mode"],mode)
+            self.assertEqual(seed["systems"]["event"]["id"],"cold")
+
+    def test_05_file_offline_and_mobile_touch(self):
+        self.pg.goto((ROOT/"index.html").as_uri())
+        expect(self.pg.locator("[data-material]")).to_have_count(200)
+        self.ctx.set_offline(True)
+        self.new();self.point(70,40)
+        self.assertIn(1,decode_cells(self.snapshot()["engine"]))
+        mobile=self.browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,device_scale_factor=1)
+        try:
+            pg=mobile.new_page();pg.on("pageerror",lambda err:self.errors.append(str(err)));pg.goto(self.url)
+            self.assertEqual(pg.evaluate("document.documentElement.scrollWidth"),390)
+            self.assertLess(pg.locator("#tools").bounding_box()["y"],600)
+            expect(pg.locator("[data-material]")).to_have_count(200)
+            pg.locator("#play").tap()
+            pg.locator('#world').tap(position={"x":140,"y":30})
+            expect(pg.locator("#undo")).to_be_enabled()
+            pg.locator('[data-material="6"]').tap()
+            expect(pg.locator("#selection strong")).to_have_text("火焰")
+        finally:
+            mobile.close()
+    def test_06_landscape_touch_and_fullscreen_selection(self):
+        for width in [667,812]:
+            ctx=self.browser.new_context(viewport={"width":width,"height":375},has_touch=True,is_mobile=True,device_scale_factor=1)
+            try:
+                pg=ctx.new_page();pg.goto(self.url)
+                first=pg.locator('[data-material="1"]')
+                expect(first).to_be_visible()
+                for selector in ["#world", "#tools", ".library"]:
+                    box=pg.locator(selector).bounding_box()
+                    self.assertLessEqual(box["y"]+box["height"],375)
+                self.assertEqual(pg.evaluate("document.documentElement.scrollWidth"),width)
+                pg.locator("#fullscreen").tap()
+                expect(pg.locator("#quick-pick")).to_be_visible()
+                pg.select_option("#quick-pick","14")
+                pg.locator("#world").tap(position={"x":120,"y":40})
+                expect(pg.locator("#undo")).to_be_enabled()
+                pg.locator("#fullscreen").tap()
+                expect(pg.locator("#selection strong")).to_have_text("水晶")
+            finally:
+                ctx.close()
+
+    def test_07_pause_and_resume_extended_growth(self):
+        self.new()
+        self.click("#rules");self.pg.select_option("#gravity","0");self.pg.select_option("#growth","0");self.click("#apply-rules")
+        self.click('[data-material="37"]');self.point(105,70)
+        self.click('[data-material="105"]');self.point(111,70)
+        for _ in range(3):
+            self.click("#step")
+        stopped=self.snapshot()
+        self.assertNotIn(106,decode_cells(stopped["engine"]))
+        self.navigate("sandbox");self.click("#rules");self.pg.select_option("#growth","1");self.click("#apply-rules")
+        for _ in range(10):
+            self.click("#step")
+        resumed=self.snapshot()
+        self.assertIn(106,decode_cells(resumed["engine"]))

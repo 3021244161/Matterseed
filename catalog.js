@@ -195,7 +195,8 @@
       swatches:[base,shadow,light,highlight] };
   });
 
-  // Recipe name | A | B | product at A | product at B. A dot preserves the catalyst.
+  // Recipe name | A | B | product at A | product at B | optional growth flag.
+  // A dot preserves the catalyst. Growth covers germination, maturation and propagation.
   // Consume one pixel of reagent per conversion unless the rule explicitly preserves it.
   const transformations = `
 砂粒结晶|53|9|54|.
@@ -246,36 +247,36 @@
 黑瓷入窑|98|9|103|.
 白瓷抛光|99|68|104|0
 釉面柔化|94|68|104|0
-橡实破土|105|37|106|.
-黑土育橡|105|155|106|.
-树苗木质化|106|2|107|0
+橡实破土|105|37|106|.|growth
+黑土育橡|105|155|106|.|growth
+树苗木质化|106|2|107|0|growth
 树皮渗脂|107|21|108|.
 树脂封存|108|134|109|.
-松果出苗|110|15|111|.
-松枝抽针|111|2|112|0
+松果出苗|110|15|111|.|growth
+松枝抽针|111|2|112|0|growth
 针叶还田|112|43|132|.
-柳条扦插|113|15|114|.
-柳芽舒展|114|2|8|0
-蕨孢萌发|115|15|116|.
+柳条扦插|113|15|114|.|growth
+柳芽舒展|114|2|8|0|growth
+蕨孢萌发|115|15|116|.|growth
 蕨叶凋落|116|21|40|.
-苇穗萌芽|117|133|118|.
+苇穗萌芽|117|133|118|.|growth
 苇秆浸浆|118|12|160|0
-莲子萌芽|119|15|120|.
-露润睡莲|120|146|121|0
-睡莲结籽|121|36|119|.
-浮萍繁茂|122|2|.|122
-育海带苗|123|35|124|0
+莲子萌芽|119|15|120|.|growth
+露润睡莲|120|146|121|0|growth
+睡莲结籽|121|36|119|.|growth
+浮萍繁茂|122|2|.|122|growth
+育海带苗|123|35|124|0|growth
 海带分解|124|43|132|.
-海草萌生|125|35|126|0
+海草萌生|125|35|126|0|growth
 海草晒干|126|21|40|.
-地衣结壳|18|77|127|.
+地衣结壳|18|77|127|.|growth
 地衣造土|127|2|4|.
 木材菌解|5|132|128|.
-腐木生耳|128|2|129|.
+腐木生耳|128|2|129|.|growth
 木耳分解|129|40|132|41
-湿地出菇|42|132|130|.
-菌褶张开|130|12|131|0
-褶中散孢|131|2|.|42
+湿地出菇|42|132|130|.|growth
+菌褶张开|130|12|131|0|growth
+褶中散孢|131|2|.|42|growth
 细泥压实|133|3|134|.
 冲积细泥|53|15|.|133
 泥岩叠层|134|78|78|.
@@ -309,7 +310,7 @@
 含铁红壤|153|69|154|.
 腐殖育土|154|132|155|0
 淤土增肥|133|132|155|0
-笋尖拔节|157|37|158|.
+笋尖拔节|157|37|158|.|growth
 竹节开丝|158|25|159|.
 竹丝浸浆|159|2|160|0
 湿浆造纸|160|21|161|.
@@ -319,12 +320,12 @@
 软木开丝|163|25|164|.
 树皮泡软|107|2|164|0
 韧皮成浆|164|2|160|0
-亚麻萌芽|165|37|166|.
+亚麻萌芽|165|37|166|.|growth
 亚麻沤麻|166|2|167|0
 木梭织麻|167|5|168|.
 靛蓝染麻|168|90|169|0
 青绿染麻|168|89|169|0
-棉籽发芽|170|155|171|.
+棉籽发芽|170|155|171|.|growth
 竹杆纺棉|171|158|172|.
 棉纱织布|172|5|173|.
 青墨染棉|173|88|174|0
@@ -336,7 +337,7 @@
 白沙磨玻|156|19|0|179
 云母磨砂|93|19|0|179
 彩片着色|179|90|180|0
-苔面聚光|181|18|0|182
+苔面聚光|181|18|0|182|growth
 萤石余辉|58|21|181|.
 萤石蓄光|58|181|183|0
 琥珀集光|109|181|183|0
@@ -348,9 +349,9 @@
 星砂熔玻|187|9|188|.
 星砂嵌玻|180|187|188|0
 暗晶凝露|186|146|.|189
-月苔养成|182|189|190|0
-月苔育孢|190|43|191|.
-蓝灯出菇|191|128|192|.
+月苔养成|182|189|190|0|growth
+月苔育孢|190|43|191|.|growth
+蓝灯出菇|191|128|192|.|growth
 灯菇散光|192|146|.|181
 棉花收雾|171|145|193|0
 云绒抽丝|193|12|194|0
@@ -368,13 +369,13 @@
   const baseNames = '空气 沙子 水 岩石 泥土 木材 火焰 种子 绿叶 熔岩 冰 油 蒸汽 盐 水晶 泥浆 灰烬 雪 苔藓 玻璃 烟 余烬 黏土 黑曜石 金属 砾石 粉笔灰 砂岩 石灰岩 煤 木炭 锈 铜 铁 熔融金属 盐水 矿泉水 肥土 花 藻 枯叶 堆肥 孢子 菌丝 泥炭 熔蜡 蜂蜡 白云 雨云 孢子尘 陶瓷 浮石 玄武岩'.split(' ');
   const names = [...baseNames, ...materials.map(m=>m.name)];
   const reactions = transformations.map(line => {
-    const [name, aValue, bValue, outA, outB] = line.split('|');
+    const [name, aValue, bValue, outA, outB, flag] = line.split('|');
     const a = Number(aValue), b = Number(bValue);
     const products = [outA,outB].map(token => token === '.' ? null : Number(token));
     const changes = products.filter(value => value !== null && value !== 0);
     const result = [...new Set(changes)].map(i=>names[i]).join('和');
     const id = 'contact-' + Math.min(a,b) + '-' + Math.max(a,b);
-    return {id,name,inputs:[a,b],output:changes[0],products,chance:1,
+    return {id,name,inputs:[a,b],output:changes[0],products,chance:1,growth:flag==='growth',
       description:`让${names[a]}接触${names[b]}，形成${result}。`};
   });
   // Naturally occurring feedstocks for the collection's production graph. In free

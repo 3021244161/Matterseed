@@ -145,6 +145,106 @@ test('clear and zero-gravity settings permit stable experiments; gravity and sno
   assert.ok(sim.cells.some(id => id === 17));
 });
 
+test('pausing growth holds real planted acorns and duckweed, while material processing continues', () => {
+  const seen = [];
+  const sim = world(30, 16, 15, id => seen.push(id));
+  sim.rules = {gravity: 0, growth: 0, weather: 'clear'};
+  sim.paint(4, 6, 0, 105);
+  sim.paint(5, 6, 0, 37);
+  sim.paint(12, 6, 0, 122);
+  sim.paint(13, 6, 0, 2);
+  sim.paint(21, 6, 0, 9);
+  sim.paint(22, 6, 0, 1);
+  advance(sim, 16);
+  assert.equal(sim.sample(4, 6), 105);
+  assert.equal(sim.sample(5, 6), 37);
+  assert.equal(sim.sample(13, 6), 2);
+  assert.ok(seen.includes('vitrify'));
+  assert.equal(seen.includes('contact-37-105'), false);
+  const saved = sim.snapshot();
+  const restored = world(30, 16);
+  restored.restore(saved);
+  advance(restored, 8);
+  assert.equal(restored.sample(4, 6), 105);
+  restored.rules.growth = 1;
+  advance(restored, 4);
+  assert.ok(restored.cells.includes(106));
+  assert.equal(restored.sample(13, 6), 122);
+});
+
+test('doubled growth advances even certain reactions on the extra biological phase', () => {
+  function planted(speed) {
+    const sim = world();
+    sim.rules.gravity = 0;
+    sim.step(); // The first tick after planting will be an even tick.
+    sim.rules.growth = speed;
+    sim.paint(4, 6, 0, 105); sim.paint(5, 6, 0, 37);
+    return sim;
+  }
+  const normal = planted(1), fast = planted(2);
+  normal.step(); fast.step();
+  assert.equal(normal.sample(4, 6), 105);
+  assert.ok(fast.cells.includes(106));
+  normal.step();
+  assert.ok(normal.cells.includes(106));
+});
+
+test('direct watering stores actual water and seeds during a growth pause', () => {
+  const sim = world();
+  sim.rules.growth = 0;
+  sim.rules.gravity = 0;
+  sim.paint(5, 7, 0, 7);
+  assert.equal(sim.paint(5, 7, 0, 2, 'brush', 1), 1);
+  advance(sim, 12);
+  assert.equal(sim.sample(5, 7), 7);
+  assert.equal(sim.cells.filter(id => id === 2).length, 1);
+  sim.rules.growth = 2;
+  advance(sim, 15);
+  assert.ok(sim.cells.includes(8));
+});
+
+test('floating-island waterfall circulates real lake water and resumes a deterministic branch', () => {
+  global.document = {createElement: memoryCanvas};
+  const scene = window.MatterLandscape.generate('hanging', 416, 232, 1729);
+  const sim = new Engine(memoryCanvas(), scene);
+  const {fall, anchor, outlet} = scene.spring;
+  const water = grid => grid.filter(id => id === 2).length;
+  const total = water(scene.cells);
+  assert.ok(fall.every(i => sim.active[i] && !sim.created[i]));
+  advance(sim, 60);
+  assert.ok(fall.some(i => sim.cells[i] !== scene.cells[i]));
+  assert.equal(water(sim.cells), total);
+  const branch = new Engine(memoryCanvas(), scene);
+  branch.restore(sim.snapshot());
+  advance(sim, 125);
+  advance(branch, 125);
+  assert.deepEqual(sim.snapshot(), branch.snapshot());
+  assert.equal(water(sim.cells), total);
+  // Empty the outlet just before a tick, then check that the intake pays for the cell.
+  const source = sim.snapshot();
+  sim.paint(outlet.x, outlet.y, 0, 0, 'erase');
+  const available = water(sim.cells);
+  sim.step();
+  assert.equal(sim.sample(outlet.x, outlet.y), 2);
+  assert.equal(water(sim.cells), available);
+  sim.restore(source);
+  sim.paint(outlet.x, outlet.y, 0, 0, 'erase');
+  sim.paint(outlet.x, outlet.y, 0, 3);
+  advance(sim, 3);
+  assert.equal(sim.sample(outlet.x, outlet.y), 3);
+  sim.paint(anchor.x, anchor.y, 0, 0, 'erase');
+  sim.paint(outlet.x, outlet.y, 0, 0, 'erase');
+  // Isolate the outlet from natural lateral water; severing the anchor prevents a refill.
+  sim.paint(outlet.x - 1, outlet.y, 0, 0, 'erase');
+  sim.paint(outlet.x - 1, outlet.y, 0, 3);
+  sim.paint(outlet.x + 1, outlet.y, 0, 0, 'erase');
+  sim.paint(outlet.x + 1, outlet.y, 0, 3);
+  sim.paint(outlet.x, outlet.y - 1, 0, 0, 'erase');
+  sim.paint(outlet.x, outlet.y - 1, 0, 3);
+  sim.step();
+  assert.equal(sim.sample(outlet.x, outlet.y), 0);
+});
+
 test('adjacent matter reacts, continuously unlocks repeat attempts and allows multi-step chains', () => {
   const seen = [];
   const sim = world(42, 26, 27, id => seen.push(id));

@@ -73,6 +73,22 @@ test('natural minerals and native seeds let players reach every crafted product 
   assert.deepEqual(materials.filter(m=>!seen.has(m.id)).map(m=>m.name),[]);
 });
 
+test('only germination, maturation and reproductive products follow the growth control', () => {
+  // Each cultivated product may have multiple viable inputs (e.g. acorns in two soils).
+  const growingProducts=new Set([
+    '橡树苗','树皮','松苗','松针','柳芽','绿叶','蕨叶','芦苇','莲叶','睡莲','莲子',
+    '浮萍','海带','海草','地衣','木耳','菇盖','菌褶','孢子','竹节','亚麻茎','棉花',
+    '微光苔','月苔','冷光孢','蓝灯菇'
+  ]);
+  const covered=new Set();
+  for(const rule of reactions) {
+    const product=elements[rule.output].name;
+    assert.equal(rule.growth,growingProducts.has(product),rule.name);
+    if(rule.growth) covered.add(product);
+  }
+  assert.deepEqual(covered,growingProducts);
+});
+
 function makeEngine(onDiscover) {
   const width=2,height=1;
   const ctx={getImageData:()=>({data:new Uint8ClampedArray(width*height*4)}),putImageData(){}};

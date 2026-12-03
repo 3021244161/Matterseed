@@ -158,8 +158,7 @@
     return btoa(str);
   };
   const LEFT = 0, RIGHT = 1, ABOVE = 2, BELOW = 3;
-  const biology = new Set(['germination', 'mossbed', 'soilcycle', 'bloom', 'reseed', 'algae',
-    'decompose', 'mycelium', 'sporulate', 'peatbed']);
+  const biology = new Set(['germination', 'mossbed', 'bloom', 'reseed', 'algae', 'mycelium', 'sporulate']);
   const sides = [LEFT, RIGHT, ABOVE, BELOW];
   const againstRock = (engine, i) => sides.some(dir => engine.cells[engine.neighbor(i, dir)] === STONE);
   const atSurface = (engine, i) => !engine.cells[engine.neighbor(i, ABOVE)];
@@ -213,8 +212,9 @@
     }
     contactRules.push([BRINE, hot, SALT, null, 'saltpan', 1, null, (e, a) => e.vapor(a)]);
   }
-  for (const {inputs, products, id, chance} of extras.reactions) {
+  for (const {inputs, products, id, chance, growth} of extras.reactions) {
     contactRules.push([inputs[0], inputs[1], products[0], products[1], id, chance]);
+    if (growth) biology.add(id);
   }
   const ruleWidth = elements.length;
   const contactTable = new Array(ruleWidth * ruleWidth);
@@ -255,6 +255,7 @@
       this.pressurePass = 0;
       this.rules = defaults();
       this.lastGrowth = this.rules.growth;
+      this.spring = scene.spring || null;
       this.tick = 0;
       this.onDiscover = onDiscover;
       this.discovered = new Set();
@@ -266,6 +267,9 @@
           this.hasWork = true;
           this.life[i] = this.duration(id);
         }
+      }
+      for (const i of this.spring?.fall || []) {
+        if (this.cells[i] === WATER) { this.active[i] = 1; this.hasWork = true; }
       }
       this.render();
     }
@@ -444,8 +448,13 @@
         } else if (tool === 'brush') {
           if (current === AIR || (isGas(current) && current !== id)) this.write(i, id);
           else if (id === FIRE && isFuel(current)) this.burn(i);
-          else if (id === SEED && current === WATER) this.sprout(i);
-          else if (id === WATER && current === SEED) this.sprout(i);
+          else if (id === SEED && current === WATER) this.write(i, SEED);
+          else if (id === WATER && current === SEED) {
+            // Place real water next to the grain. Normal growth timing and contact rules
+            // then apply, including when the player planted during a growth pause.
+            const beside = sides.map(dir => this.neighbor(i, dir)).find(n => n >= 0 && this.cells[n] === AIR);
+            if (beside !== undefined) { this.write(beside, WATER); changed++; }
+          }
         }
         if (current !== this.cells[i] || oldLife !== this.life[i]) changed++;
         if (changed >= maxChanges) return changed;
@@ -469,9 +478,14 @@
         const [source, , nextA, nextB, key, chance = 1, condition, effect] = rule;
         const a = low === source ? first : second;
         const b = low === source ? second : first;
-        const rate = biology.has(key) ? this.rules.growth : 1;
-        if (!rate || condition && !condition(this, a, b)) return false;
-        if (chance * rate < 1 && this.random() >= chance * rate) {
+        if (biology.has(key)) {
+          if (!this.rules.growth) return false;
+          // A biological contact is eligible on alternate ticks at normal speed.
+          // At double speed it is eligible every tick, including certain reactions.
+          if (this.rules.growth === 1 && this.tick % 2 === 0) { this.retryContact = true; return false; }
+        }
+        if (condition && !condition(this, a, b)) return false;
+        if (chance < 1 && this.random() >= chance) {
           this.retryContact = true;
           return false;
         }
@@ -644,6 +658,28 @@
       this.active[i] = this.retryContact ? 1 : 0;
     }
 
+    feedSpring() {
+      if (!this.spring || !this.rules.gravity) return;
+      const {anchor, outlet, intake} = this.spring, w = this.width;
+      const rock = anchor.y * w + anchor.x, target = outlet.y * w + outlet.x;
+      if (this.cells[rock] !== LIMESTONE || this.colors[rock] !== anchor.color ||
+          this.created[rock] || this.cells[target] !== AIR) return;
+      // The waterfall recirculates actual reservoir water. An empty intake, a
+      // plugged outlet, or removal of the original limestone cuts off delivery.
+      for (let dy = 0; dy <= 5 && intake.y + dy < this.height; dy++) {
+        for (let n = 0; n < 13; n++) {
+          const x = intake.x + (n + this.tick) % 13 - 6;
+          if (x < 0 || x >= w) continue;
+          const from = (intake.y + dy) * w + x;
+          if (this.cells[from] === WATER) {
+            this.swap(from, target);
+            this.hasWork = true;
+            return;
+          }
+        }
+      }
+    }
+
     step() {
       this.tick = (this.tick + 1) >>> 0;
       this.discovered.clear();
@@ -662,7 +698,7 @@
           if (!this.cells[x]) this.write(x, precipitation);
         }
       }
-      if (!this.hasWork) return;
+      if (!this.hasWork) { this.feedSpring(); return; }
       this.hasWork = false;
       for (let y = this.height - 1; y >= 0; y--) {
         const row = y * this.width;
@@ -676,6 +712,9 @@
           }
         }
       }
+      // Refill after gravity vacates the lip so a running spring makes a
+      // continuous sheet instead of emitting only on alternate frames.
+      this.feedSpring();
     }
 
     render() {

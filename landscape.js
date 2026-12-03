@@ -614,12 +614,12 @@
     fg.dot(103,heights[103]-3,'99785a',5);fg.dot(102,heights[102]-4,'b49168',5);
     // Water tumbles over the western lip of the highest shelf. All of it can be diverted.
     for(let k=0;k<10;k++)fg.dot(east.left+k,east.topAt(east.left+k)-1,k%4===0?'d4e6c8':'79c9c4',2);
-    const wx=east.left-1,wy=east.topAt(east.left);
+    const wx=east.left-1,wy=east.topAt(east.left),fall=[];
     for(let y=wy;y<waterline;y++){
       const t=y-wy;
-      if(t<46||t%13<9)fg.dot(wx,y,t%9<4?'9ddbd5':'71bbc2',2);
-      if(t<20||t%11<5)fg.dot(wx-1,y,t%6<2?'cbe4d4':'90c8cb',2);
-      if(t>68&&t%15===0)fg.dot(wx+1,y,'cbe1ce',2);
+      if(t<46||t%13<9){fg.dot(wx,y,t%9<4?'9ddbd5':'71bbc2',2);fall.push(y*W+wx);}
+      if(t<20||t%11<5){fg.dot(wx-1,y,t%6<2?'cbe4d4':'90c8cb',2);fall.push(y*W+wx-1);}
+      if(t>68&&t%15===0){fg.dot(wx+1,y,'cbe1ce',2);fall.push(y*W+wx+1);}
     }
     for(let i=0;i<10;i++){const x=wx-5+i;fg.dot(x,waterline-(i%4===0?1:0),'d3e7d4',2);}
     for(let k=0;k<6;k++){const x=stepping.cx-7+k*3;fg.dot(x,stepping.topAt(x)-3,k%2?'f1bdc3':'ecc772',38);}
@@ -630,6 +630,10 @@
     for(const [x,y,span] of [[37,196,12],[75,213,19],[133,225,14],[294,215,14],[357,192,19],[402,209,11]]){
       for(let i=0;i<span;i++)if(rng()>.2)fg.rect(x+i,y-Math.floor(i*.32)+Math.round(noise(i,4,x)*2),1,1+Math.floor(rng()*2),rng()>.49?'b69579':'938273',24);
     }
+    const anchor={x:east.left+1,y:wy,color:color('a2a994')};
+    fg.dot(anchor.x+1,anchor.y,'c0ba9f',28);fg.dot(anchor.x,anchor.y+1,'838c83',28);
+    fg.dot(anchor.x,anchor.y,anchor.color,28);
+    return {anchor,outlet:{x:wx,y:wy},intake:{x:wx-3,y:waterline+1},fall};
   }
   function generate(preset='valley',width=W,height=H,seed) {
     const palette=biomes[preset]||biomes.valley;
@@ -641,10 +645,11 @@
     const skyPixels=new Uint32Array(W*H);
     const sourceColors=new Uint32Array(W*H), sourceCells=new Uint8Array(W*H);
     const bg=surface(skyPixels), fg=surface(sourceColors,sourceCells);
+    let spring;
     if(preset==='empty') {
       for(let y=0;y<H;y++)bg.span(0,W-1,y,mix(palette.sky[0],palette.sky[2],y/H));
     } else if(preset==='hanging') {
-      floatingScene(bg,fg,rng,variation);
+      spring=floatingScene(bg,fg,rng,variation);
     } else {
       skyAndMountains(bg,palette,rng,variation);
       earth(bg,fg,sourceColors,sourceCells,palette,preset,rng,variation);
@@ -658,13 +663,20 @@
     if(width===W && height===H)rgba.set(skyPixels);
     else {
       cells=new Uint8Array(width*height); colors=new Uint32Array(width*height);
+      const sourceFall=new Set(spring?.fall),fall=[];
       for(let y=0;y<height;y++)for(let x=0;x<width;x++){
         const from=Math.floor(y*H/height)*W+Math.floor(x*W/width), to=y*width+x;
         rgba[to]=skyPixels[from];cells[to]=sourceCells[from];colors[to]=sourceColors[from];
+        if(sourceFall.has(from))fall.push(to);
+      }
+      if(spring){
+        const anchorIndex=colors.findIndex((c,i)=>c===spring.anchor.color&&cells[i]===28);
+        const scale=p=>({x:Math.min(width-1,Math.ceil(p.x*width/W)),y:Math.min(height-1,Math.ceil(p.y*height/H))});
+        spring=anchorIndex<0?undefined:{anchor:{x:anchorIndex%width,y:Math.floor(anchorIndex/width),color:spring.anchor.color},outlet:scale(spring.outlet),intake:scale(spring.intake),fall};
       }
     }
     context.putImageData(data,0,0);
-    return {background,cells,colors,seed:seedNumber};
+    return {background,cells,colors,seed:seedNumber,spring};
   }
   window.MatterLandscape={generate};
 })();
