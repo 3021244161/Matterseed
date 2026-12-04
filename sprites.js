@@ -167,10 +167,10 @@
       p.dots('#ffb450','6,7 11,3 17,4 4,16');
     },
     10(p) {
-      const c=['#476d9b','#659bc6','#91cde5','#c6edf2','#f0fdff'];
+      const c=['#587ba2','#80abcd','#a7dde9','#d2f0f4','#f3fdff'];
       crystal(p,{x:8,y:20,dx:-4,h:12,w:3},c); crystal(p,{x:12,y:18,dx:2,h:16,w:4},c);
       crystal(p,{x:15,y:21,dx:4,h:10,w:3},c);
-      p.rect('#e1fbfb', 7, 12); p.rect('#b6e6f2', 19, 3);
+      p.rect('#e7fcfc', 7, 12); p.rect('#c5ebf5', 19, 3);
     },
     11(p) {
       drop(p, ['#44394f','#493d63','#6f6580','#aca4b5','#ddd0d5']);

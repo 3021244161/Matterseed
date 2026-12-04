@@ -28,7 +28,7 @@
               ? 5.7
               : densities[id] || (metal ? 14 : soil ? 9 : wood ? 5 : plant ? 4 : 11);
       const spawnTemperature =
-        { 6: 920, 9: 1260, 12: 128, 20: 70, 21: 620, 34: 1300, 45: 80 }[id] ?? (frozen ? -12 : AMBIENT);
+        { 6: 920, 9: 1260, 12: 128, 20: 70, 21: 620, 34: 1650, 45: 80 }[id] ?? (frozen ? -12 : AMBIENT);
       const mineral = !fuel && !water && !gas && !frozen;
       const moltenProduct = has([24, 32, 33], id)
         ? 34
@@ -43,6 +43,10 @@
         transport: gas ? 'gas' : fluid ? 'liquid' : phase === 1 ? 'grain' : 'cohesive',
         viscosity: !fluid ? 0 : id === 9 ? 0.87 : id === 15 ? 0.92 : oil ? 0.4 : water ? 0.06 : 0.57,
         spawnTemperature,
+        // World-field deltas already on disk use 1300 for material 34.
+        archiveTemperature: id===34 ? 1300 : spawnTemperature,
+        fusionTemperature: id===33 || id===34 ? 1538 : null,
+        fusionReserve: id===33 || id===34 ? 150 : 0,
         initialMoisture: water
           ? 100
           : id === 15
@@ -107,7 +111,7 @@
                     ? 75
                     : id === 44
                       ? 185
-                      : metal
+                      : id===33 || id===34 ? 1538 : metal
                         ? 1360
                         : glass
                           ? 1250
@@ -168,7 +172,7 @@
     });
   }
 
-  function allocate(cells, properties) {
+  function allocate(cells, properties, archive = false) {
     const n = cells.length;
     const fields = {
       temperature: new Int16Array(n),
@@ -185,7 +189,7 @@
     };
     for (let i = 0; i < n; i++) {
       const p = properties[cells[i]];
-      fields.temperature[i] = p.spawnTemperature;
+      fields.temperature[i] = archive ? p.archiveTemperature : p.spawnTemperature;
       fields.moisture[i] = p.initialMoisture;
       if (cells[i] === 11) fields.oilResidue[i] = 100;
     }
@@ -409,7 +413,7 @@
     for (let i = 0; i < e.cells.length; ) {
       const p = e.materialProperties[e.cells[i]];
       const tuple = [
-        e.temperature[i] - p.spawnTemperature,
+        e.temperature[i] - p.archiveTemperature,
         e.moisture[i] - p.initialMoisture,
         e.burning[i],
         e.charge[i],
@@ -422,7 +426,7 @@
       for (; end < e.cells.length && end - i < 65535; end++) {
         const b = e.materialProperties[e.cells[end]];
         if (
-          e.temperature[end] - b.spawnTemperature !== tuple[0] ||
+          e.temperature[end] - b.archiveTemperature !== tuple[0] ||
           e.moisture[end] - b.initialMoisture !== tuple[1] ||
           e.burning[end] !== tuple[2] ||
           e.charge[end] !== tuple[3] ||
@@ -449,7 +453,7 @@
     return btoa(binary);
   }
   function decode(cells, props, data, version = 3) {
-    const out = allocate(cells, props);
+    const out = allocate(cells, props, true);
     if (data === undefined) return out;
     const bad = () => {
       throw new Error('存档中的物理场数据无效');
@@ -486,7 +490,7 @@
       if (mask)
         for (let j = i; j < i + count; j++) {
           const p = props[cells[j]],
-            t = p.spawnTemperature + vals[0],
+            t = p.archiveTemperature + vals[0],
             m = p.initialMoisture + vals[1];
           if (t < -273 || t > 6000 || m < 0 || m > 100) bad();
           out.temperature[j] = t;

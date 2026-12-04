@@ -39,11 +39,13 @@
     RAINCLOUD = 48,
     BASALT = 52;
   const size = 8,
-    room = 20;
+    room = 20,
+    oilFuel = 48;
   const worlds = new WeakMap();
   const property = (e, i) => e.materialProperties[e.cells[i]];
   const metal = (id) => id === METAL || id === IRON || id === COPPER;
   const liquidWater = (id) => id === WATER || id === SPRING || id === BRINE || id === 146;
+  const flameContact = (id) => id === AIR || id === FIRE || id === SMOKE;
   // The reserve is stored in the existing per-particle life byte while frozen.
   // Dense glacier ice needs more input than a snowflake or partly melted slush.
   const latent = { 10: 198, 17: 48, 143: 32, 144: 45, 147: 86, 148: 18, 149: 222 };
@@ -151,6 +153,71 @@
     if (discovery) e.unlock(discovery);
     touch(e, i);
   }
+  // Two otherwise unused life-byte values retain the origin of generic/copper
+  // melt. Neither overlaps the 0..150 latent-heat progress of molten iron.
+  const otherMetal = (e,i) => e.life[i]===254?METAL:e.life[i]===255?COPPER:null;
+  function ironPhase(e,i,id,t,p) {
+    const origin=id===MOLTEN?otherMetal(e,i):null;
+    if(origin){
+      if(t<570)change(e,i,origin,t);
+      else e.temperature[i]=t;
+      return;
+    }
+    const point=p.fusionTemperature, reserve=p.fusionReserve;
+    const progress=Math.min(reserve, e.life[i]);
+    // Express sensible heat and latent heat in a common per-cell unit.
+    // A reversal on the plateau first undoes the partial phase change.
+    const energy=(t-point)+(id===IRON?progress:reserve-progress);
+    if(energy<=0){
+      if(id===MOLTEN){e.temperature[i]=point;change(e,i,IRON,point+energy,'cast');}
+      else {e.temperature[i]=point+energy;e.life[i]=0;}
+    }else if(energy>=reserve){
+      if(id===IRON){e.temperature[i]=point;change(e,i,MOLTEN,point+energy-reserve,'iron-remelt');}
+      else {e.temperature[i]=point+energy-reserve;e.life[i]=0;}
+    }else{
+      e.temperature[i]=point;
+      e.life[i]=id===IRON?energy:reserve-energy;
+    }
+  }
+  function ironState(e,i){
+    const id=e.cells[i],t=e.temperature[i],p=e.materialProperties[id];
+    if(id!==IRON&&id!==MOLTEN || id===MOLTEN&&otherMetal(e,i))return null;
+    const percent=Math.round(100*Math.min(e.life[i],p.fusionReserve)/p.fusionReserve);
+    if(t===p.fusionTemperature&&percent)return id===IRON?'熔化吸热 '+percent+'%':'凝固放热 '+percent+'%';
+    if(id===MOLTEN)return '铁水';
+    return t>=1050?'炽热固态铁':t>=500?'红热固态铁':t>70?'预热中的铁':'固态铁';
+  }
+  const ironEmission=t=>t<500?0:Math.min(96,8+6*Math.floor((t-500)/80));
+  const ironStops=[[460,138,85,69],[690,184,54,34],[940,242,95,38],
+    [1210,255,152,58],[1538,255,205,112],[1850,255,239,181]];
+  const ironRamp=new Uint32Array(2801);
+  for(let t=460,k=1;t<ironRamp.length;t++){
+    while(k<ironStops.length-1 && t>ironStops[k][0])k++;
+    const a=ironStops[k-1],b=ironStops[k],f=Math.min(1,(t-a[0])/(b[0]-a[0]));
+    const r=Math.round(a[1]+f*(b[1]-a[1])),g=Math.round(a[2]+f*(b[2]-a[2])),blue=Math.round(a[3]+f*(b[3]-a[3]));
+    ironRamp[t]=(r|g<<8|blue<<16|255<<24)>>>0;
+  }
+  function ironColor(base,t){
+    if(t<90)return base;
+    let r=base&255,g=(base>>>8)&255,b=(base>>>16)&255;
+    const texture=Math.round((r-140)*Math.min(1,(t-90)/600)*.1);
+    if(t<460){
+      const f=(t-90)/370;
+      r=Math.round(r+f*(138-r));g=Math.round(g+f*(85-g));b=Math.round(b+f*(69-b));
+    }else{
+      const rgb=ironRamp[Math.min(2800,t)];r=rgb&255;g=(rgb>>>8)&255;b=(rgb>>>16)&255;
+    }
+    return (Math.min(255,Math.max(0,r+texture))|Math.min(255,Math.max(0,g+texture))<<8|
+      Math.min(255,Math.max(0,b+texture))<<16|255<<24)>>>0;
+  }
+  function flameOnIron(e,i){
+    if(!adjacent(e,i,(id)=>id===AIR||id===FIRE||id===SMOKE||id===STEAM))return;
+    const limit=e.materialProperties[FIRE].spawnTemperature,t=e.temperature[i];
+    if(t>=limit)return;
+    const delta=Math.max(1,Math.round((limit-t)*.16/Math.sqrt(property(e,i).heatCapacity)));
+    phase(e,i,Math.min(limit,t+delta));touch(e,i);e.frameDirty=true;e.lightDirty[i%e.width]=1;
+    emitAbove(e,i,FIRE);
+  }
   function emitAbove(e, i, id) {
     const top = e.neighbor(i, 2);
     if (top >= 0 && e.cells[top] === AIR) e.write(top, id);
@@ -203,6 +270,7 @@
       t = dry(e, i, t);
     e.temperature[i] = t;
     if (id === AIR) return;
+    if(id===IRON||id===MOLTEN){ironPhase(e,i,id,t,p);return;}
 
     if (liquidWater(id) && t >= 100) {
       if (id === BRINE) {
@@ -244,6 +312,7 @@
     }
     if (p.moltenProduct !== null && t >= p.heatResistance) {
       change(e, i, p.moltenProduct, t);
+      if(id===METAL||id===COPPER)e.life[i]=id===METAL?254:255;
       return;
     }
     if (id === SAND && t >= 210 && adjacent(e, i, (kind, n) => kind === LAVA && e.temperature[n] >= 580)) {
@@ -252,10 +321,6 @@
     }
     if (id === LAVA && t < 590) {
       change(e, i, BASALT, t, 'basalt');
-      return;
-    }
-    if (id === MOLTEN && t < 570) {
-      change(e, i, IRON, t, 'cast');
       return;
     }
     if (id === MUD && t >= 135 && e.moisture[i] < 28) {
@@ -283,7 +348,7 @@
       return;
     }
     if (e.burning[i]) {
-      if (e.moisture[i] > 65 || t < 90) {
+      if (e.moisture[i] > 65 || t < 90 || (id === OIL && !adjacent(e, i, flameContact))) {
         e.burning[i] = 0;
         return;
       }
@@ -293,11 +358,11 @@
       p.flammability > 0 &&
       e.moisture[i] < 13 &&
       t >= p.ignitionPoint &&
-      adjacent(e, i, (kind, n) => kind === AIR || kind === FIRE || kind === SMOKE || e.burning[n] > 0)
+      adjacent(e, i, (kind, n) => flameContact(kind) || (id !== OIL && e.burning[n] > 0))
     ) {
       e.burning[i] =
         id === OIL
-          ? 48
+          ? oilFuel
           : id === WOOD
             ? 90
             : id === COAL || id === CHARCOAL
@@ -401,7 +466,8 @@
           }
           phase(e, i, temp);
           if (wasBurning && e.burning[i] && e.cells[i] === id) consume(e, i);
-          if (Boolean(wasBurning) !== Boolean(e.burning[i])) e.lightDirty[i % e.width] = 1;
+          if (Boolean(wasBurning) !== Boolean(e.burning[i]) ||
+              ((id===IRON||id===MOLTEN)&&ironEmission(base)!==ironEmission(e.temperature[i]))) e.lightDirty[i % e.width] = 1;
           if (live(e, s, i)) mark(e, s, i);
         });
     e.frameDirty = true;
@@ -452,5 +518,5 @@
           id === PEAT),
     );
   }
-  window.MatterThermal = { step, touch, rebuild, apply, exposeFlame, cling };
+  window.MatterThermal = { step, touch, rebuild, apply, exposeFlame, flameOnIron, ironColor, ironEmission, ironState, cling, oilFuel };
 })();

@@ -442,6 +442,10 @@
       'px;height:' +
       Math.max(5, diameter) +
       'px';
+    if (activeTool === 'brush' && !selectedItem && selected === 10) {
+      el.style.borderColor = elements[selected].color;
+      el.style.backgroundColor = elements[selected].color + '24';
+    }
     $('world-coords').textContent =
       'X ' + String(point.x).padStart(3, '0') + '  Y ' + String(point.y).padStart(3, '0');
     if (activeTool === 'probe') {
@@ -474,6 +478,8 @@
             '</strong></div>',
         )
         .join('');
+    const newlyLitOil = s.id === 11 && s.burning > MatterThermal.oilFuel - MatterFields.flareSteps;
+    const fuelStatus = s.burning ? (newlyLitOil ? '刚点燃，剩余 ' : '剩余 ') + s.burning + ' 步' : '未燃烧';
     const dynamic = [
       ['坐标', pos.x + ', ' + pos.y],
       ['当前图层', window.MatterFoliage.isLeaf(s.id) ? '植被' : '地形与流体'],
@@ -484,9 +490,17 @@
       ['油污残留', s.oilResidue + ' 单位'],
       ['电势', s.charge + '%'],
       ['腐蚀进度', s.corrosion + '%'],
-      ['燃烧', s.burning ? '剩余 ' + s.burning + ' 步' : '未燃烧'],
+      ['燃烧', fuelStatus],
     ];
     const site = pos.y * engine.width + pos.x;
+    const otherMelt=s.id===34&&(engine.life[site]===254||engine.life[site]===255);
+    const meltOrigin=otherMelt?(engine.life[site]===255?32:24):null;
+    if(s.id===33||s.id===34){
+      const iron=MatterThermal.ironState(engine,site);
+      if(iron)dynamic.push(['铁的热状态',iron],['固液相变温度','1538 °C'],
+        ['加热方式','普通火可预热；加热笔或通电热炉可回熔。']);
+      else dynamic.push(['金属来源',meltOrigin===32?'铜':'金属'],['凝固阈值（游戏）','570 °C']);
+    }
     if (engine.organicOrigin[site] || engine.burialAge[site]) {
       dynamic.push(
         ['有机母质', ['未区分', '陆源有机质', '水生有机质'][engine.organicOrigin[site]]],
@@ -558,7 +572,7 @@
       ['热容量', p.heatCapacity],
       ['导热性', percent(p.thermalConductivity)],
       ['隔热性', percent(p.insulation)],
-      ['耐热阈值', p.heatResistance + ' °C'],
+      ['耐热阈值',(otherMelt?engine.materialProperties[meltOrigin].heatResistance:p.heatResistance)+' °C'],
       ['可燃性', percent(p.flammability)],
       ['着火温度', p.flammability ? p.ignitionPoint + ' °C' : '不可燃'],
       ['导电性', percent(p.conductivity)],
@@ -818,7 +832,7 @@
         .filter(
           (m) =>
             (category === '全部' || m.category === category) &&
-            (!label || (m.name + ' ' + m.english).toLowerCase().includes(label)),
+          (!label || (m.name + ' ' + m.english + (m.id===34?' 铁水 molten metal':'')).toLowerCase().includes(label)),
         );
       $('materials').className = 'material-grid';
       $('materials').innerHTML = list.length
@@ -1065,7 +1079,7 @@
   }
   function help() {
     showDialog(
-      '操作指南 · 1.3.1',
+      '操作指南 · 1.3.2',
       '<p>选择右侧的元素，在世界中按住并拖动。挖开河岸、为种子浇水，或从下方的探索实验开始。</p>' +
         [
           ['绘制或放置', '鼠标左键 / 触摸'],

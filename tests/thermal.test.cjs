@@ -46,10 +46,15 @@ test('one local flame advances across brush-sized bands of wood and oil over tim
     const {e,discoveries}=world(100,30);
     for(let x=8;x<=87;x+=2)e.paint(x,18,3,fuel);
     e.paint(3,18,2,6);
-    const samples=[7,18,36,60,80].map(x=>({i:18*e.width+x,first:0}));
+    const samples=[7,18,36,60,80].map(x=>({x,i:18*e.width+x,first:0,surface:0}));
     let residual;
-    for(let tick=1;tick<=450;tick++){
+    // The zero-gravity oil band keeps its shape. Its middle can ignite only
+    // after burning away the layer that separates it from the gas outside.
+    for(let tick=1;tick<=(fuel===11?1100:450);tick++){
       e.step();
+      if(fuel===11)for(const s of samples)if(!s.surface){
+        for(let y=15;y<=21;y++)if(e.burning[y*e.width+s.x]){s.surface=tick;break;}
+      }
       for(const s of samples)if(!s.first&&e.burning[s.i]){
         assert.equal(e.cells[s.i],fuel,'a newly ignited cell still contains fuel');
         s.first=tick;
@@ -58,6 +63,7 @@ test('one local flame advances across brush-sized bands of wood and oil over tim
     }
     const first=samples.map(s=>s.first);
     assert.ok(first.every((t,n)=>n===0?t>1:t>first[n-1]+5),JSON.stringify({fuel,first}));
+    if(fuel===11)assert.ok(samples.every(s=>s.surface>0 && s.surface<s.first));
     assert.equal(residual,fuel);
     assert.ok(discoveries.includes(fuel===5?'char':'oilfire'));
     assert.notEqual(e.cells[samples[0].i],fuel);
@@ -246,7 +252,8 @@ test('cooling molten rock or metal solidifies it, while a maintained hot bath st
       for(let n=0;n<85;n++){
         if(n%4===0)for(const j of [i-1,i+1,i+e.width,i-e.width]){
           if(hot){
-            while(e.temperature[j]<1030)e.thermal(j,true);
+            const hotBath=molten===34?1700:1030;
+            while(e.temperature[j]<hotBath)e.thermal(j,true);
           }else e.thermal(j,false);
         }
         e.step();

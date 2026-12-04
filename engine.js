@@ -40,7 +40,7 @@
     ['绿叶', 'Leaf', '生命', '固体', '绘制时播下叶株种子。种粒落在湿土后抽出茎和绿叶，成熟的叶片能供动物采食。', '77a953 8cb75a 639c52 52834b'],
     ['熔岩', 'Lava', '液体', '液体', '缓慢移动的灼热岩浆。遇水骤冷成黑曜石，也能将沙子熔成玻璃。', 'fa753c ff9f42 e64e37 fbc45e'],
     ['冰', 'Ice', '地质', '固体', '冻结的水可以铺成冰桥。用热量融冰，也可以让盐在冰面开出水路。', '91d5e4 b9e9ee 86cadf 73b9d1'],
-    ['油', 'Oil', '液体', '液体', '轻盈的油会浮在水面。火焰可以沿相连的油层传播。', '977444 b18d52 806442 685539'],
+    ['油', 'Oil', '液体', '液体', '油会浮在水面。油面刚点燃时，附近的空气中会闪出一圈亮焰，随后火势沿相连的油层蔓延。', '977444 b18d52 806442 685539'],
     ['蒸汽', 'Steam', '气体', '气体', '温热的水汽向上漂浮，遇冰会凝结成水滴。', 'c5dce0 d3e6e5 adced8 bad4dc'],
     ['盐', 'Salt', '地质', '颗粒', '细白的晶粒能够融化冰雪，重新释放液态水。', 'e3dddd f9f1e3 d3d0d9 e8e6d8'],
     ['水晶', 'Crystal', '地质', '固体', '带有棱面的晶体。在水汽中，它的边缘会结出新的晶簇。', 'ac8ce0 cca4ed 9671c9 8065b3'],
@@ -62,8 +62,8 @@
     ['木炭', 'Charcoal', '地质', '颗粒', '疏松的黑色炭粒会滚落堆积，也可以过滤矿泉水。', '55505a 65626a 47434c 393a41'],
     ['锈', 'Rust', '地质', '颗粒', '潮湿铁面掉下的锈屑。熔岩能够把锈屑熔成金属液。', 'b46443 cb7a51 a0543b 8c4d38'],
     ['铜', 'Copper', '地质', '固体', '红色的导热金属。用它把热量从火边传到远处的冰块。', 'c68966 d89c77 b47a5d a26349'],
-    ['铁', 'Iron', '地质', '固体', '可导热的深灰金属，接触盐水时会从表面开始生锈。', '8d98a5 adb4bb 75818d 626f7d'],
-    ['熔融金属', 'Molten metal', '液体', '液体', '炽亮而沉重的金属液。遇到水时会骤然凝固。', 'ffc77e ffe1a1 f6ae67 ef8f52'],
+    ['铁', 'Iron', '地质', '固体', '普通火能使铁表面红热。持续用加热笔或通电的电热炉供热，铁在 1538°C 吸热熔化。盐水会使铁生锈。', '8d98a5 adb4bb 75818d 626f7d'],
+    ['熔融金属', 'Molten iron', '液体', '液体', '直接放置的是铁水，可在模槽中放热凝固为铁。由铜或通用金属熔出的液滴会保留原材质。', 'ffc77e ffe1a1 f6ae67 ef8f52'],
     ['盐水', 'Brine', '液体', '液体', '溶有盐分的水比淡水更重。用热量蒸干它，可重新收集盐。', '669dbd 78adc7 5691b6 4985aa'],
     ['矿泉水', 'Mineral water', '液体', '液体', '流经石灰岩的清水，在晶体旁能沉淀出新的矿物。', '72bfb6 88cec0 67b4b0 589f9f'],
     ['肥土', 'Loam', '生命', '颗粒', '湿润堆肥形成的肥沃土粒会沿坡落下。种子落在土层上可以生根、开花。', '715a41 896d49 624e3c 594938'],
@@ -92,8 +92,14 @@
   const pack = (r, g, b) => (r | (g << 8) | (b << 16) | (255 << 24)) >>> 0;
   const parse = hex => pack(parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16));
   const palettes = records.map(row => row[5].split(' ').map(parse));
+  // Saved pigments also include hand-coloured frost terrain. Apply one display
+  // tint to every ID-10 particle without repainting its stored color on load.
+  const iceChannel = Uint8Array.from({length:256}, (_,value) => Math.round(value + (255 - value) * 0.20));
+  const iceAppearance = color => pack(iceChannel[color & 255], iceChannel[(color >>> 8) & 255], iceChannel[(color >>> 16) & 255]);
+  const iceSwatch = '#' + [0,8,16].map(shift =>
+    iceChannel[(palettes[ICE][0] >>> shift) & 255].toString(16).padStart(2,'0')).join('');
   const elements = records.map(([name, english, category, state, description, swatches], id) => ({
-    id, name, english, category, state, description, color: '#' + swatches.split(' ')[0]
+    id, name, english, category, state, description, color: id===ICE ? iceSwatch : '#' + swatches.split(' ')[0]
   }));
 
   const recipes = [
@@ -110,7 +116,7 @@
     ['freeze', '结冰', [WATER], ICE, '用冷却工具轻扫水面，形成坚实的冰层。'],
     ['brine', '盐融冰雪', [SALT, ICE], WATER, '把细盐洒在冰块或积雪上，融出一条水道。'],
     ['char', '木材炭化', [WOOD, FIRE], EMBER, '点燃一块木材，它会先变成仍有热度的余烬。'],
-    ['oilfire', '油面燃烧', [OIL, FIRE], FIRE, '让火苗接触油面，火焰会顺着相邻的油层蔓延。'],
+    ['oilfire', '油面燃烧', [OIL, FIRE], FIRE, '让火苗接触油面。注意刚点燃时的亮焰，以及随后逐段蔓延的火线。'],
     ['extinguish', '余烬熄灭', [EMBER, WATER], ASH, '用水浇熄余烬，留下灰烬和一缕蒸汽。'],
     ['dry', '烘干泥浆', [MUD, FIRE], CLAY, '在火边烘干泥浆，软泥会逐渐定形成黏土。'],
     ['kiln', '黏土烧结', [CLAY, LAVA], STONE, '让黏土与熔岩接触，高热会将它烧结成岩石。'],
@@ -127,7 +133,8 @@
     ['saltpan', '盐田结晶', [BRINE, FIRE], SALT, '加热盐水，蒸发水分后重新取得盐晶。'],
     ['oxidize', '盐水锈蚀', [IRON, BRINE], RUST, '用盐水浸润铁块，使铁表面逐步锈蚀。'],
     ['smelt', '矿砂熔融', [RUST, LAVA], MOLTEN, '将锈屑投入熔岩，加热成明亮的金属液。'],
-    ['cast', '金属铸形', [MOLTEN, WATER], IRON, '让水接触熔融金属，冷却成铁。'],
+    ['iron-remelt', '铁的回熔', [IRON], MOLTEN, '持续用加热笔或已供电的电热炉加热铁；达到 1538°C 后继续供热，完成熔化。'],
+    ['cast', '金属铸形', [MOLTEN, WATER], IRON, '让铁水在模槽中冷却，或用冷却笔、冷水吸热；在 1538°C 凝固放热后留下热铁。'],
     ['coalbed', '煤层发热', [COAL, FIRE], EMBER, '使煤层接触火源，得到持久的炽热余烬。'],
     ['soilcycle', '堆肥还土', [COMPOST, WATER], LOAM, '让堆肥吸水，形成适合开花的肥土。'],
     ['bloom', '沃土开花', [SEED, LOAM], FLOWER, '在肥土上方播种，让土壤保持湿润，给枝条预留向上的空间。幼株展叶后会继续开花。'],
@@ -210,8 +217,6 @@
     [CHARCOAL, SPRING, null, WATER, 'filter'],
     [SALT, WATER, AIR, BRINE, 'dissolve'],
     [RUST, LAVA, MOLTEN, null, 'smelt', .65],
-    [MOLTEN, WATER, IRON, STEAM, 'cast',1,(e,a,b)=>e.temperature[a]>=570 && e.temperature[b]<100,
-      (e,a,b)=>{e.temperature[a]=185;e.temperature[b]=136;window.MatterThermal.touch(e,a);window.MatterThermal.touch(e,b);}],
     [MOLTEN, CLAY, null, CERAMIC, 'pottery'],
     [COMPOST, WATER, LOAM, AIR, 'soilcycle'],
     [SEED, LOAM, null, null, 'bloom'],
@@ -391,6 +396,8 @@
     }
     recordTransition(i, product) {
       const original=this.cells[i];
+      if(original===IRON&&product===MOLTEN)this.recordPhase('iron-to-melt',i,original);
+      if(original===MOLTEN&&product===IRON)this.recordPhase('melt-to-iron',i,original);
       if(product===STEAM && [WATER,SPRING,BRINE,146].includes(original))this.recordPhase('water-to-steam',i,original);
       if(product===WATER && original===ICE)this.recordPhase('ice-to-water',i,original);
     }
@@ -460,6 +467,7 @@
           if (current === AIR || this.foliage.accepts(i,id) || (isGas(current) && current !== id)) {
             if (!window.MatterBotany.paint(this,i,id)) this.write(i,id);
           }
+          else if (id===FIRE && current===IRON)window.MatterThermal.flameOnIron(this,i);
           else if (id === FIRE && this.materialProperties[current].flammability) window.MatterThermal.exposeFlame(this, i);
           else if (window.MatterBotany.isCrop(id) && isLiquid(current)) window.MatterBotany.sowSubmerged(this,i,id);
           else if (id === WATER && window.MatterBotany.isSeed(current)) {
@@ -680,11 +688,14 @@
       this.lastPhase = phase;
       this.frameDirty = false;
       this.pixels.set(this.backdrop);
+      const flares = [];
       for (let i = 0; i < this.cells.length; i++) {
         const id = this.cells[i];
         if (!id) continue;
-        let color = this.colors[i];
+        let color = id===ICE ? iceAppearance(this.colors[i]) : this.colors[i];
+        if(id===IRON||id===MOLTEN)color=window.MatterThermal.ironColor(color,this.temperature[i]);
         if (this.burning[i]) {
+          if (id === OIL && this.burning[i] > window.MatterThermal.oilFuel - window.MatterFields.flareSteps) flares.push(i);
           const flicker=(i*11+phase*7)%13;
           color=flicker<3?pack(255,211,100):flicker<8?pack(245,119,43):pack(192,70,38);
         } else if (this.charge[i]>15 && materialProperties[id].conductivity) {
@@ -692,9 +703,9 @@
         } else if ((id === WATER || id === SPRING || id === BRINE) && i >= w && !this.cells[i - w]) {
           const wave = (i + phase) % 43;
           if (wave < 3) color = tint(color, wave === 1 ? 28 : 15);
-        } else if (id === FIRE || id === EMBER || id === LAVA || id === MOLTEN) {
+        } else if (id === FIRE || id === EMBER || id === LAVA) {
           if (((i * 7 + phase) % 17) < 3) color = tint(color, 22);
-        } else if (this.temperature[i]>350 && !isGas(id)) {
+        } else if (this.temperature[i]>350 && !isGas(id) && id!==IRON && id!==MOLTEN) {
           const glow=Math.min(.85,(this.temperature[i]-350)/1150);
           color=pack((color&255)*(1-glow)+255*glow,((color>>>8)&255)*(1-glow)+108*glow,
             ((color>>>16)&255)*(1-glow)+34*glow);
@@ -727,6 +738,7 @@
         if(through>0)this.pixels[i]=pack((front&255)*(1-through)+(back&255)*through,
           ((front>>>8)&255)*(1-through)+((back>>>8)&255)*through,((front>>>16)&255)*(1-through)+((back>>>16)&255)*through);
       }
+      if (flares.length) window.MatterFields.drawOilFlares(this, flares);
       this.ctx.putImageData(this.frame, 0, 0);
     }
 

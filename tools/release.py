@@ -14,7 +14,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ARCHIVE = "Matterseed-1.3.1-web.zip"
+ARCHIVE = "Matterseed-1.3.2-web.zip"
 RUNTIME = (
     "index.html", "style.css", "assets/icons.js", "sprites.js", "landscape.js",
     "catalog.js", "fields.js", "pollution.js", "physics.js", "fluids.js", "displacement.js", "support.js", "foliage.js", "thermal.js", "botany.js", "geology.js", "engine.js", "aquatic.js", "electricity.js", "respiration.js", "occupants.js", "systems.js", "seeds.js", "assets/html2canvas.min.js", "captures.js", "workbench.js",

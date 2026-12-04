@@ -338,7 +338,7 @@ test('all core journal entries can be observed using their listed materials or t
     if (recipe.inputs.length > 1) sim.write(b, recipe.inputs[1]);
     for (let trial = 0; trial < 250 && !seen.includes(recipe.id); trial++) {
       if (recipe.inputs[1] === 6 && sim.cells[b] !== 6) sim.write(b,6);
-      if (['conduction','desiccate','earthmelt'].includes(recipe.id)) sim.paint(x, y, 0, 0, 'heat');
+      if (['conduction','desiccate','earthmelt','iron-remelt'].includes(recipe.id)) sim.paint(x, y, 0, 0, 'heat');
       if (recipe.id === 'freeze' || recipe.id === 'basalt') sim.paint(x, y, 0, 0, 'cool');
       advance(sim, 3);
     }

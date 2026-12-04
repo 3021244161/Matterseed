@@ -47,7 +47,8 @@
     const buckets = e.lightFronts;
     for (let i = 0; i < n; i++) {
       const under = e.foliage.layers.size ? e.foliage.at(i) : null;
-      const value = e.burning[i] || under?.burning ? 94 : props[cells[i]].emission;
+      const value = e.burning[i] || under?.burning ? 94 :
+        cells[i]===33||cells[i]===34 ? window.MatterThermal.ironEmission(e.temperature[i]) : props[cells[i]].emission;
       if (value) {
         output[i] = received[i] = value;
         buckets[value].push(i);
@@ -80,6 +81,76 @@
     for (let i = 0; i < n; i++) e.light[i] = Math.max(e.skyLight[i], received[i]);
   }
   const frames = new WeakMap();
+  // A newly lit oil surface briefly lights the surrounding gas. Its saved
+  // fuel reserve is the animation clock, including after pause and restore.
+  const flareSteps = 14, flareRadius = 10;
+  const flares = new WeakMap();
+  function drawOilFlares(e, sources) {
+    if (!sources.length) return;
+    let s = flares.get(e);
+    if (!s) {
+      const size = e.cells.length;
+      const slots = 1 + 2 * flareRadius * (flareRadius + 1);
+      s = {
+        seen: new Uint32Array(size), pass: 0, near: new Uint8Array(size),
+        glow: new Uint8Array(size), touched: [], marked: [],
+        queue: new Int32Array(slots), distance: new Uint8Array(slots),
+      };
+      flares.set(e, s);
+    }
+    const gas = (i) => i >= 0 && e.materialProperties[e.cells[i]].transport === 'gas';
+    for (const source of sources) {
+      const fuel = e.burning[source], age = window.MatterThermal.oilFuel - fuel;
+      if (age < 0 || age >= flareSteps) continue;
+      let exposed = false;
+      for (let d = 0; d < 4; d++) {
+        const neighbor = e.neighbor(source, d);
+        if (gas(neighbor) && s.near[neighbor] < fuel) { exposed = true; break; }
+      }
+      if (!exposed) continue;
+      s.pass = (s.pass + 1) >>> 0;
+      if (!s.pass) { s.seen.fill(0); s.pass = 1; }
+      const radius = Math.min(flareRadius, 2 + age);
+      const fade = (flareSteps - age) / flareSteps;
+      s.seen[source] = s.pass;
+      s.queue[0] = source;
+      s.distance[0] = 0;
+      let tail = 1;
+      for (let head = 0; head < tail; head++) {
+        const i = s.queue[head], depth = s.distance[head];
+        if (depth && depth <= 2 && s.near[i] < fuel) {
+          if (!s.near[i]) s.marked.push(i);
+          s.near[i] = fuel;
+        }
+        const rim = 1 - Math.min(1, Math.abs(radius - 1 - depth) / 2);
+        const core = (1 - depth / (radius + 1)) * (1 - age / flareSteps);
+        const strength = Math.round((core * 128 + rim * 102) * fade);
+        if (strength > s.glow[i]) {
+          if (!s.glow[i]) s.touched.push(i);
+          s.glow[i] = strength;
+        }
+        if (depth === radius) continue;
+        for (let d = 0; d < 4; d++) {
+          const j = e.neighbor(i, d);
+          if (!gas(j) || s.seen[j] === s.pass) continue;
+          s.seen[j] = s.pass;
+          s.queue[tail] = j;
+          s.distance[tail++] = depth + 1;
+        }
+      }
+    }
+    for (const i of s.touched) {
+      const value = s.glow[i], a = value / 255, base = e.pixels[i];
+      const red = base & 255, green = (base >>> 8) & 255, blue = (base >>> 16) & 255;
+      const r = red + Math.round((255 - red) * a);
+      const g = green + Math.round((255 - green) * a * (.55 + .35 * a));
+      const b = blue + Math.round((255 - blue) * a * (.15 + .45 * a));
+      e.pixels[i] = (255 << 24) | (b << 16) | (g << 8) | r;
+      s.glow[i] = 0;
+    }
+    for (const i of s.marked) s.near[i] = 0;
+    s.touched.length = s.marked.length = 0;
+  }
   function draw(e, ctx, mode) {
     if (mode === 'material') return;
     const heat = mode !== 'light',
@@ -132,6 +203,8 @@
   }
   window.MatterFields = {
     draw,
+    flareSteps,
+    drawOilFlares,
     illumination,
     colorAt: (t) => Array.from(ramp.slice(index(Math.round(t)) * 4, index(Math.round(t)) * 4 + 4)),
   };
