@@ -125,7 +125,9 @@ test('every displaced cell keeps its original color, thermal state and simulatio
   const state=i=>fields.map(key=>e[key][i]);
   const before=[tail,front,liquid].map(state);
   e.tick=1;e.support.step();
-  assert.deepEqual([front,liquid,tail].map(state),before);
+  const displaced=e.colors.indexOf(before[2][1]);
+  assert.ok(displaced>=0 && displaced!==tail,'liquid leaves by the side, not through the metal');
+  assert.deepEqual([front,liquid,displaced].map(state),before);
 });
 
 test('a propagule under a tall slab moves locally under compression, without passing through the slab',()=>{

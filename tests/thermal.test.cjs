@@ -14,6 +14,19 @@ function world(width=36,height=25) {
 }
 function run(e,n){for(let i=0;i<n;i++)e.step();}
 
+test('camera phase events retain the local reaction site and ignore direct placement and seed restores',()=>{
+  const {e}=world(), x=18, y=9, site=y*e.width+x;
+  e.write(site,10);e.write(site,2);e.write(site,12);
+  assert.equal(e.phaseEvents.length,0);
+  e.write(site,2);e.thermal(site,true);
+  assert.equal(e.cells[site],12);
+  assert.deepEqual(e.phaseEvents.map(({kind,x,y,count})=>[kind,x,y,count]),[['water-to-steam',x,y,1]]);
+  e.write(site+1,2);e.thermal(site+1,true);
+  assert.equal(e.phaseEvents[0].count,2);
+  e.restore(e.snapshot());
+  assert.equal(e.phaseEvents.length,0);
+});
+
 test('fire and smoke cannot cut diagonally between two closed faces; opening a side lets them escape',()=>{
   for(const id of [6,20]){
     const {e}=world(),x=12,y=13,i=y*e.width+x;

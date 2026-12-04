@@ -69,13 +69,26 @@ function willow(e) {
   return { count, left, right, top, bottom, width: right - left + 1, height: bottom - top + 1, maxColumn, submerged };
 }
 function scatter(e, x, y, radius, pulses, spacing, wait) {
-  let placed = 0;
+  let placed = 0,absorbed=0;
+  const oldReact=e.react;
+  // Changing advection can bring a real water parcel to a slumping bank.
+  // Count only witnessed conversions in which both original cells match the
+  // recipe and the exact soil/sand cell becomes mud. No volume tolerance.
+  e.react=function(a,b){
+    const left=this.cells[a],right=this.cells[b],event=oldReact.call(this,a,b);
+    if(event && (left===WATER&&[1,4].includes(right)||right===WATER&&[1,4].includes(left))){
+      const water=left===WATER?a:b,soil=left===WATER?b:a;
+      assert.equal(this.cells[water],0);assert.equal(this.cells[soil],15);absorbed++;
+    }
+    return event;
+  };
   for (let i = 0; i < pulses; i++) {
     placed += e.paint(x, y, radius, WILLOW);
     advance(e, spacing);
   }
   advance(e, wait);
   const result = willow(e);
+  e.react=oldReact;result.absorbed=absorbed;
   assert.equal(result.count, placed, 'every accepted propagule survives in this non-growing habitat');
   return result;
 }
@@ -96,7 +109,7 @@ test('repeated real willow brush strokes disperse on the default island lake; th
   assert.ok(lake.submerged > lake.count * 0.12);
   assert.equal(land.submerged, 0);
   assert.ok(lake.top > 156, 'seeds cannot ride the thin falling jet back up to its spring');
-  assert.equal(volume(wet, WATER), water);
+  assert.equal(volume(wet, WATER)+lake.absorbed, water);
 });
 
 test('a radius-ten lake brush adds a larger load without losing water or climbing the falls', (t) => {
@@ -106,7 +119,7 @@ test('a radius-ten lake brush adds a larger load without losing water or climbin
   t.diagnostic(JSON.stringify(result));
   assert.ok(result.count > 400 && result.width > 95 && result.submerged > 80);
   assert.ok(result.top >= 155);
-  assert.equal(volume(e, WATER), before);
+  assert.equal(volume(e, WATER)+result.absorbed, before);
 });
 
 test('the exact submerged brush cell receives an intact propagule; the same seed rises in water and sinks in oil', () => {

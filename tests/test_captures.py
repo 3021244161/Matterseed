@@ -54,6 +54,9 @@ class CameraTests(unittest.TestCase):
         self.assertEqual(m['ui']['material'],6)
         self.assertTrue(m['ui']['focus']);self.assertFalse(m['ui']['playing'])
         self.assertTrue(any(a['kind']=='apply' for a in m['ui']['actions']))
+        self.assertEqual(m['ui']['inputColumns'],['tick','x','y','tool','materialOrItem','radius'])
+        self.assertTrue(any(s[3]=='brush' and s[4]==6 for s in m['ui']['brushSamples']))
+        self.assertIsInstance(m['ui']['phaseEvents'],list)
         self.assertGreater(m['screenSize'][0],416)
         self.assertNotEqual((folder/'screen.png').read_bytes(),(folder/'world.png').read_bytes())
         state=json.loads((folder/'state.matterseed.json').read_bytes())
@@ -63,6 +66,8 @@ class CameraTests(unittest.TestCase):
         inspector=Path(__file__).resolve().parents[1]/'tools'/'inspect_capture.cjs'
         report=json.loads(subprocess.check_output(['node',str(inspector),key,'--records',str(self.records),'--steps','2']))
         self.assertEqual(report['savedTick'],m['tick']);self.assertEqual(report['inspectedTick'],m['tick']+2)
+        self.assertEqual(report['analyzedBuild'],m['build'])
+        self.assertEqual(report['brushSamples'][-1],m['ui']['brushSamples'][-1])
         self.assertEqual(report['fields'],'heat')
         p.goto(self.url+'?capture='+key)
         expect(p.locator('#toast')).to_contain_text('现场已恢复')

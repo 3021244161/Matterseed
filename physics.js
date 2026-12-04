@@ -504,6 +504,7 @@
     return out;
   }
   window.MatterPhysics = {
+    movingFields,
     materialProperties,
     allocate,
     rebuild,

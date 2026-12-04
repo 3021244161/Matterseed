@@ -114,6 +114,7 @@
   const history = [],
     redo = [];
   const actionTrail = [];
+  const appliedSamples=[];
   let fieldMode = 'both',
     lastWorldPoint = null,
     captureBusy = 0;
@@ -223,6 +224,7 @@
     }
   }
   function createWorld(biome, seed, mode, name) {
+    appliedSamples.length=0;
     actionTrail.length = 0;
     lastWorldPoint = null;
     const scene = MatterLandscape.generate(biome, 416, 232, seed);
@@ -277,7 +279,7 @@
       toast(
         species +
           '因' +
-          { heat: '高温', cold: '持续低温', air: '缺氧', salt: '持续高盐', oil: '油污暴露' }[loss.cause] +
+          { heat: '高温', cold: '持续低温', air: '缺氧', salt: '持续高盐', oil: '油污暴露', buried:'掩埋' }[loss.cause] +
           '死亡',
       );
     }
@@ -313,6 +315,7 @@
   }
   function loadSeed(seed, parent, asBranch = false) {
     const { sim, sys } = prepare(seed);
+    appliedSamples.length = 0;
     actionTrail.length = 0;
     lastWorldPoint = null;
     sim.onDiscover = discover;
@@ -370,6 +373,9 @@
     const previous = source.pop();
     engine.restore(previous.engine);
     session.restore(previous.systems);
+    appliedSamples.length = 0;
+    actionTrail.length = 0;
+    logAction(forward ? 'redo' : 'undo');
     activeMission = previous.mission;
     completed = previous.completed;
     localDiscoveries = new Set(previous.discovered);
@@ -520,9 +526,11 @@
         ['接触油污', inhabitant.oilExposure + '%'],
         ['油污胁迫', inhabitant.oilStress + '%'],
         ['呼吸储备', inhabitant.breath + ' / 90'],
+        ['呼吸通路',({open:'通风',pocket:'封闭气腔',buried:'头部被覆盖',submerged:'呼吸口被淹',stale:'气腔耗尽',gills:'水中鳃呼吸',stranded:'离水'})[inhabitant.airAccess]||'通风'],
+        ['头部覆土深度',inhabitant.burialDepth+' 格'],
         [
           '身体状态',
-          { normal: '正常', heat: '受热', cold: '受冻', air: '缺氧', salt: '持续高盐', oil: '油污暴露' }[
+          { normal: '正常', heat: '受热', cold: '受冻', air: '缺氧', salt: '持续高盐', oil: '油污暴露', buried:'掩埋' }[
             inhabitant.condition
           ],
         ],
@@ -579,6 +587,10 @@
     };
   }
   function deposit(p, tool, report = false) {
+    if(!['probe','sample'].includes(tool)){
+      if(appliedSamples.length>=640)appliedSamples.shift();
+      appliedSamples.push([engine.tick,p.x,p.y,tool,selectedItem||selected,radius]);
+    }
     lastWorldPoint = { x: p.x, y: p.y };
     if (report) logAction('apply', { x: p.x, y: p.y, tool, material: selected, item: selectedItem, radius });
     if (tool === 'probe') {
@@ -603,7 +615,8 @@
         session.remove(p.x, p.y);
         return;
       }
-      if (layer === 'auto' && session.remove(p.x, p.y)) return;
+      const front=engine.sample(p.x,p.y),phase=engine.materialProperties[front].transport;
+      if(layer==='auto' && (phase==='gas'||window.MatterFoliage.isLeaf(front)) && session.remove(p.x,p.y))return;
       if (layer === 'matter') tool = 'erase-matter';
       if (layer === 'plants') tool = 'erase-plants';
     }
@@ -1052,7 +1065,7 @@
   }
   function help() {
     showDialog(
-      '操作指南 · 1.3.0',
+      '操作指南 · 1.3.1',
       '<p>选择右侧的元素，在世界中按住并拖动。挖开河岸、为种子浇水，或从下方的探索实验开始。</p>' +
         [
           ['绘制或放置', '鼠标左键 / 触摸'],
@@ -1234,6 +1247,12 @@
         ' · 高温死亡 ' +
         session.counters.heatDeaths +
         '</span></div>' +
+        (session.counters.deaths
+          ? '<div class="info-row"><span>生态死亡记录</span><span class="mono">共 ' + session.counters.deaths +
+            ' · 掩埋 ' + session.counters.buriedDeaths + ' · 缺氧 ' + session.counters.airDeaths +
+            ' · 低温 ' + session.counters.coldDeaths + ' · 高盐 ' + session.counters.saltDeaths +
+            ' · 油污 ' + session.counters.oilDeaths + '</span></div>'
+          : '') +
         (world.mode === 'survival'
           ? '<div class="info-row"><span>可用物资</span><strong>' + stats.budget + '</strong></div>'
           : '') +
@@ -1856,6 +1875,9 @@
         focus,
         probe: focus ? engine.inspect(focus.x, focus.y) : null,
         actions: actionTrail.map((a) => ({ ...a })),
+        inputColumns:['tick','x','y','tool','materialOrItem','radius'],
+        brushSamples:appliedSamples.map(row=>row.slice()),
+        phaseEvents:engine.phaseEvents.map(event=>({...event})),
         viewport: {
           width: innerWidth,
           height: innerHeight,

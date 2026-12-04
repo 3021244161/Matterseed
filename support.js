@@ -13,6 +13,7 @@
     constructor(engine, motion) {
       this.e = engine;
       this.motion = motion;
+      this.displacement=new window.MatterDisplacement.Displacement(engine,motion);
       const props = engine.materialProperties;
       this.family = new Uint8Array(motion.length);
       this.counts = new Uint32Array(motion.length);
@@ -256,7 +257,7 @@
       }
       return -1;
     }
-    yieldGrains(j, body) {
+    yieldGrains(j, body, exchange) {
       const e = this.e,
         w = e.width,
         liquid = this.liquidUnderGrains(j, body);
@@ -279,8 +280,8 @@
           break;
         }
       }
-      e.swap(last, target);
-      for (let i = last - w; i >= j; i -= w) e.swap(i, i + w);
+      exchange(last, target);
+      for (let i = last - w; i >= j; i -= w) exchange(i, i + w);
     }
     owns(body, label) {
       return body.parts ? body.ids.has(label) : body.label === label;
@@ -548,17 +549,36 @@
       const carried = body.cargo?.size
         ? [...new Set([...members, ...body.cargo])].sort((a, b) => a - b)
         : members;
-      if (dir > 0)
-        for (const i of body.bottom) {
-          const j = i + w;
-          if (this.motion[e.cells[j]] === 1) this.yieldGrains(j, body);
+      const grainMoves=[];
+      const preview=(a,b)=>{
+        grainMoves.push([a,b]);const type=e.cells[a];e.cells[a]=e.cells[b];e.cells[b]=type;
+      };
+      let wet,plan;
+      try {
+        if(dir>0)for(const i of body.bottom){
+          const j=i+w;
+          if(this.motion[e.cells[j]]===1)this.yieldGrains(j,body,preview);
         }
+        wet=carried.some(i=>this.motion[e.cells[i+delta]]===LIQUID);
+        plan=wet?this.displacement.prepare(carried,body,dir):null;
+      }finally{
+        for(let j=grainMoves.length-1;j>=0;j--){
+          const [a,b]=grainMoves[j],type=e.cells[a];e.cells[a]=e.cells[b];e.cells[b]=type;
+        }
+      }
+      if(wet&&!plan){
+        if(grainMoves.length){this.liquidTick.fill(0);this.lakes=[];}
+        return false;
+      }
+      for(const [a,b] of grainMoves)e.swap(a,b);
       for (const i of members) this.labels[i] = 0;
       this.moving = true;
       try {
+        if(plan)this.displacement.clearFront(plan);
         // Moving the leading face first sends the displaced particle to the
         // trailing face of its vertical run. e.swap transports every field.
         const move = (i) => {
+          if(plan&&this.displacement.putBack(plan,i,i+delta))return;
           if (body.cargo?.has(i) || !e.foliage?.moveLeaf(i, i + delta)) e.swap(i, i + delta);
         };
         if (dir > 0) {
@@ -569,6 +589,7 @@
       } finally {
         this.moving = false;
       }
+      if(plan)this.displacement.finish(plan);
       const pieces = body.parts || [body];
       for (const part of pieces) {
         if (part.cargo.size) {
@@ -601,6 +622,7 @@
         };
         for (const i of part.edge) this.neighbors(i, part.f, join);
       }
+      return true;
     }
     step() {
       const e = this.e,
@@ -616,8 +638,8 @@
       for (const body of moving) {
         const dir = this.inspect(body);
         if (!dir) continue;
-        this.translate(body, dir);
-        if (g === 2 && !this.dirty && this.inspect(body) === dir) this.translate(body, dir);
+        const moved=this.translate(body, dir);
+        if (moved && g === 2 && !this.dirty && this.inspect(body) === dir) this.translate(body, dir);
       }
     }
   }

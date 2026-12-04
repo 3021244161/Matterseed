@@ -258,6 +258,7 @@
             if (--leaf.burning === 0) transitions.push([i, 16]);
           } else if (leaf.temperature >= e.materialProperties[leaf.id].ignitionPoint) {
             leaf.burning = 36;
+            e.recordPhase('ignition',i,leaf.id,leaf.temperature,'foliage');
             e.lightDirty[i % e.width] = 1;
           } else if (isLeaf(leaf.id) && leaf.temperature > 130 && leaf.plantStress >= 100)
             transitions.push([i, 40]);

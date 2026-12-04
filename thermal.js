@@ -145,6 +145,7 @@
     return false;
   }
   function change(e, i, id, temp, discovery) {
+    e.recordTransition(i,id);
     e.write(i, id);
     e.temperature[i] = Math.round(temp);
     if (discovery) e.unlock(discovery);
@@ -205,6 +206,8 @@
 
     if (liquidWater(id) && t >= 100) {
       if (id === BRINE) {
+        const above=e.neighbor(i,2);
+        if(above>=0 && e.cells[above]===AIR)e.recordPhase('water-to-steam',i,BRINE);
         change(e, i, SALT, 93, 'saltpan');
         emitAbove(e, i, STEAM);
       } else change(e, i, STEAM, Math.max(110, Math.min(t, 180)), 'boil');
@@ -302,6 +305,7 @@
               : Math.round(29 / p.flammability);
       // The particle remains fuel until its reserve is exhausted.
       if (id === OIL) e.unlock('oilfire');
+      e.recordPhase('ignition',i,id);
       emitAbove(e, i, FIRE);
     }
   }

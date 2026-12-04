@@ -1,5 +1,5 @@
 /* Inspect a copy of the most recent recorded world or a specified capture ID.
-   Usage: node tools/inspect_capture.cjs [ID] [--at X Y] [--steps N] [--records DIR]
+   Usage: node tools/inspect_capture.cjs [ID] [--at X Y] [--steps N] [--records DIR] [--current]
 */
 'use strict';
 const fs = require('node:fs'),
@@ -7,12 +7,14 @@ const fs = require('node:fs'),
 let directory = path.join(__dirname, '..', 'local-data', 'captures'),
   id = null,
   at = null,
+  current = false,
   steps = 0;
 const args = process.argv.slice(2);
 for (let k = 0; k < args.length; k++) {
   if (args[k] === '--at') at = [Number(args[++k]), Number(args[++k])];
   else if (args[k] === '--steps') steps = Number(args[++k]);
   else if (args[k] === '--records') directory = path.resolve(args[++k]);
+  else if (args[k] === '--current') current = true;
   else if (/^MS-[0-9]{8}-[a-f0-9]{32}$/.test(args[k])) id = args[k];
   else throw new Error('未知的参数或现场编号');
 }
@@ -52,10 +54,18 @@ global.document = {
     return { getContext: () => ctx };
   },
 };
-require('../catalog.js');
-require('../landscape.js');
-require('../engine.js');
-require('../systems.js');
+const root = path.resolve(__dirname, '..');
+function versionOf(folder) {
+  const html = path.join(folder, 'index.html');
+  return fs.existsSync(html) && fs.readFileSync(html, 'utf8').match(/name="application-version" content="([0-9.]+)"/)?.[1];
+}
+let runtime = root;
+if (!current && note.build !== versionOf(root)) {
+  if (!/^\d+\.\d+\.\d+$/.test(note.build)) throw new Error('无法识别现场版本。可用 --current 在当前版本续演。');
+  runtime = path.join(root, 'release', 'play', 'v' + note.build);
+  if (versionOf(runtime) !== note.build) throw new Error('本机缺少现场版本。可用 --current 在当前版本续演。');
+}
+for (const file of ['catalog.js', 'landscape.js', 'engine.js', 'systems.js']) require(path.join(runtime, file));
 const e = new window.MatterSim.Engine(
   document.createElement('canvas'),
   window.MatterLandscape.generate(seed.biome, 416, 232, seed.seed),
@@ -104,6 +114,7 @@ console.log(
       world: seed.name,
       capturedAt: note.capturedAt,
       build: note.build,
+      analyzedBuild: versionOf(runtime),
       savedTick: note.tick,
       inspectedTick: e.tick,
       pausedAtCapture: !note.ui.playing,
@@ -121,6 +132,8 @@ console.log(
           ].map(([x, y]) => sample(at[0] + x, at[1] + y))
         : [],
       recent: note.ui.actions.slice(-6),
+      brushSamples: note.ui.brushSamples?.slice(-24) ?? null,
+      phaseEvents: note.ui.phaseEvents?.slice(-16) ?? null,
       discoveries: [...discoveries],
     },
     null,

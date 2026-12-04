@@ -151,7 +151,11 @@ class AquaticUI(unittest.TestCase):
         self.ui.click('#confirm-load')
         restored=self.checkpoint()
         self.assertEqual(restored['systems']['counters']['saltDeaths'],0)
-        self.assertEqual(restored['systems']['agents'],[{**a,'oilStress':0,'oilExposure':0} for a in old['systems']['agents']])
+        self.assertEqual(restored['systems']['counters']['buriedDeaths'],0)
+        self.assertEqual(restored['systems']['airDebt'],[])
+        self.assertEqual(restored['systems']['agents'],[
+            {**a,'oilStress':0,'oilExposure':0,'burialDepth':0,'burialLoad':0,'airAccess':'open'}
+            for a in old['systems']['agents']])
         self.assertEqual(restored['engine']['tick'],old['engine']['tick'])
         before=harness.decode_cells(old['engine']);after=harness.decode_cells(restored['engine'])
         self.assertTrue(all(x==y or (y==201 and x in (3,4,8)) for x,y in zip(before,after)))

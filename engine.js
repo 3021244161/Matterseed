@@ -11,6 +11,7 @@
     require('./thermal.js');
     require('./fluids.js');
     require('./support.js');
+    require('./displacement.js');
     require('./foliage.js');
     require('./geology.js');
   }
@@ -277,6 +278,7 @@
       this.lastGrowth = this.rules.growth;
       this.spring = scene.spring || null;
       this.tick = 0;
+      this.phaseEvents=[];this.eventTiles=new Map();this.eventTick=-1;
       this.onDiscover = onDiscover;
       this.discovered = new Set();
       for (let i = 0; i < size; i++) {
@@ -373,6 +375,26 @@
       }
     }
 
+    recordPhase(kind, i, material, temperature = this.temperature[i], layer = 'matter') {
+      if (this.eventTick !== this.tick) {
+        this.eventTiles.clear();
+        this.eventTick = this.tick;
+      }
+      const x = i % this.width, y = Math.floor(i / this.width);
+      const key = [kind, layer, material, x >> 4, y >> 4].join('/');
+      const prior = this.eventTiles.get(key);
+      if (prior) { prior.count++; return; }
+      const event = {tick: this.tick, kind, x, y, material, layer, temperature, count: 1};
+      this.eventTiles.set(key, event);
+      this.phaseEvents.push(event);
+      if (this.phaseEvents.length > 192) this.phaseEvents.shift();
+    }
+    recordTransition(i, product) {
+      const original=this.cells[i];
+      if(product===STEAM && [WATER,SPRING,BRINE,146].includes(original))this.recordPhase('water-to-steam',i,original);
+      if(product===WATER && original===ICE)this.recordPhase('ice-to-water',i,original);
+    }
+
     sample(x, y) {
       x = Math.floor(x);
       y = Math.floor(y);
@@ -462,7 +484,9 @@
       if ((low===IRON && high===BRINE) || (low===BRINE && high===IRON)) return false;
       const wetSandContact = (low === SAND && high === WATER) || (low === WATER && high === SAND);
       const quenching=(low===LAVA && high===WATER) || (low===WATER && high===LAVA);
-      if (!quenching && !wetSandContact && !this.created[first] && !this.created[second] && !this.life[first] && !this.life[second]) return false;
+      if (!quenching && !wetSandContact && !this.created[first] && !this.created[second] &&
+          (!this.life[first]||this.support.displacement.isSplash(first)) &&
+          (!this.life[second]||this.support.displacement.isSplash(second))) return false;
       const rule = contactTable[low * ruleWidth + high];
       if (rule) {
         const [source, , nextA, nextB, key, chance = 1, condition, effect] = rule;
@@ -475,8 +499,8 @@
           return false;
         }
         const oilBefore=(low!==OIL && high!==OIL)?this.pollution.massAt(a)+this.pollution.massAt(b):0;
-        if (nextA !== null) this.write(a, nextA);
-        if (nextB !== null) this.write(b, nextB);
+        if (nextA !== null) { this.recordTransition(a,nextA); this.write(a, nextA); }
+        if (nextB !== null) { this.recordTransition(b,nextB); this.write(b, nextB); }
         if (effect) effect(this, a, b);
         if(oilBefore)this.pollution.conserveReaction(a,b,oilBefore);
         if (key) this.unlock(key);
@@ -574,6 +598,7 @@
         id === SNOW && this.tick % 2) return;
       if (isLoose(id) || isLiquid(id)) {
         if (this.rules.gravity === 0 || !this.materialProperties[id].gravity || (this.rules.gravity === .5 && this.tick % 2)) return;
+        if(isLiquid(id) && this.support.displacement.advanceSplash(i))return;
         if (this.flow(i, id, side)) {
           if (this.rules.gravity === 2) this.flow(this.lastMoved, id, side);
           return;
@@ -799,6 +824,7 @@
       Object.assign(this,restoredFields);
       this.foliage.layers=restoredFoliage;
       this.tick = snapshot.tick >>> 0;
+      this.phaseEvents.length=0;this.eventTiles.clear();this.eventTick=-1;
       this.randomState = (snapshot.seed >>> 0) || 0x2468ace;
       if(snapshot.version<4){
         // Reevaluate suspended grains and fluid piles written by earlier movement rules.

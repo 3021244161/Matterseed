@@ -124,6 +124,9 @@
         opened = true;
       }
       if (!opened) return result;
+      // Two floating rows can yield into their adjacent submerged shoulder:
+      // the return parcel then shifts at most three cells around the contact.
+      if (path.length > 4 && !this.plainAir(path[path.length - 1])) return result;
       for (let j = path.length - 1; j > 0; j--) e.swap(path[j - 1], path[j]);
       e.hasWork = true;
       result.moved = path.length - 1;
@@ -137,49 +140,137 @@
         w = e.width,
         liquid = cells[index];
       if (this.motion[liquid] !== LIQUID) return false;
-      // Most brush cells have a direct route to the free surface. Move an actual
-      // liquid particle there; placing a seed never deletes water to make room.
-      const open = (id) => this.motion[id] === LIQUID || this.lighterGrain(id, liquid);
-      for (let i = index - w; i >= 0; i -= w) {
-        if (!cells[i]) {
-          e.swap(index, i);
-          return true;
+      // Insertion consumes one air volume. Ordinary humidity at room
+      // temperature is allowed, including the final slots of a sealed wet tank.
+      const emptyVolume = i => cells[i]===0 && e.temperature[i]===20 && !e.charge[i] && !e.oilResidue[i];
+      const push = (path) => {
+        const to = path[path.length - 1];
+        if (path.length > 2 && !emptyVolume(to)) {
+          const vent = this.outlet(to, liquid, index);
+          if (!vent) return false;
+          const last = vent[vent.length - 1];
+          if (cells[last] !== 0) return false;
+          // Paths through mixed phases must not return through the same parcel.
+          const occupied = new Set(path);
+          if (vent.slice(1).some((i) => occupied.has(i))) return false;
+          path = path.concat(vent.slice(1));
         }
-        if (!open(cells[i])) break;
+        this.rotate(path);
+        return true;
+      };
+      // Prefer a liquid-only outlet so a broad sowing stroke does not push its
+      // earlier seeds away from their chosen coordinates. A few neighboring
+      // straight channels avoid searching an entire open lake for each grain.
+      for (const dx of [0, -1, 1, -2, 2, -3, 3]) {
+        const x = (index % w) + dx;
+        if (x < 0 || x >= w) continue;
+        const route = [index],
+          sign = Math.sign(dx);
+        let at = index;
+        for (let step = 0; step < Math.abs(dx); step++) {
+          at += sign;
+          if (this.motion[cells[at]] !== LIQUID) break;
+          route.push(at);
+        }
+        if (route[route.length - 1] !== index + dx) continue;
+        for (at = index + dx - w; at >= 0; at -= w) {
+          route.push(at);
+          if (!cells[at]) {
+            if (push(route)) return true;
+            break;
+          }
+          if (this.motion[cells[at]] !== LIQUID) break;
+        }
+      }
+      const bent = [index];
+      let tip = index;
+      bend: while (tip >= w) {
+        const above = tip - w;
+        if (!cells[above]) {
+          bent.push(above);
+          if (push(bent)) return true;
+          break;
+        }
+        if (this.motion[cells[above]] === LIQUID) {
+          bent.push(above);
+          tip = above;
+          continue;
+        }
+        let bypass = false;
+        for (const direction of [-1, 1]) {
+          const side = [];
+          for (let step = 1; step <= 5; step++) {
+            const x = (tip % w) + direction * step,
+              n = tip + direction * step;
+            if (x < 0 || x >= w || this.motion[cells[n]] !== LIQUID) break;
+            side.push(n);
+            if (!cells[n - w] || this.motion[cells[n - w]] === LIQUID) {
+              bent.push(...side, n - w);
+              tip = n - w;
+              bypass = true;
+              if (!cells[tip]) {
+                if (push(bent)) return true;
+                break bend;
+              }
+              break;
+            }
+          }
+          if (bypass) break;
+        }
+        if (!bypass) break;
       }
       if (!this.roomSeen) {
         this.roomSeen = new Uint32Array(cells.length);
         this.roomQueue = new Uint32Array(cells.length);
+        this.roomParent = new Int32Array(cells.length);
         this.roomPass = 0;
       }
       if (e.paintBlocked && this.fullPass && this.roomSeen[index] === this.fullPass) return false;
-      if (++this.roomPass > 0xffffffff) {
-        this.roomSeen.fill(0);
-        this.roomPass = 1;
-      }
       const seen = this.roomSeen,
         queue = this.roomQueue,
-        pass = this.roomPass;
-      let tail = 1;
-      queue[0] = index;
-      seen[index] = pass;
-      for (let head = 0; head < tail; head++) {
-        const here = queue[head];
-        for (let d = 0; d < 4; d++) {
-          const n = e.neighbor(here, d);
-          if (n < 0 || seen[n] === pass) continue;
-          if (!cells[n]) {
-            e.swap(index, n);
-            return true;
-          }
-          if (open(cells[n])) {
-            seen[n] = pass;
-            queue[tail++] = n;
+        parent = this.roomParent;
+      let encounteredAir = false;
+      for (const porous of [false, true]) {
+        if (++this.roomPass > 0xffffffff) {
+          seen.fill(0);
+          this.roomPass = 1;
+          this.fullPass = 0;
+        }
+        const pass = this.roomPass;
+        let tail = 1;
+        queue[0] = index;
+        seen[index] = pass;
+        for (let head = 0; head < tail; head++) {
+          const here = queue[head];
+          for (let dir = 0; dir < 4; dir++) {
+            const n = e.neighbor(here, dir);
+            if (n < 0 || seen[n] === pass) continue;
+            if (!cells[n]) encounteredAir = true;
+            if (emptyVolume(n) || (!cells[n] && here === index)) {
+              const route = [n];
+              let at = here;
+              while (at !== index) {
+                route.push(at);
+                at = parent[at];
+              }
+              route.push(index);
+              route.reverse();
+              return push(route);
+            }
+            if (
+              !cells[n] ||
+              this.motion[cells[n]] === LIQUID ||
+              (porous && this.lighterGrain(cells[n], liquid))
+            ) {
+              seen[n] = pass;
+              parent[n] = here;
+              queue[tail++] = n;
+            }
           }
         }
       }
-      e.paintBlocked = '容器已满，没有可排开液体的空间';
-      this.fullPass = pass;
+      e.paintBlocked = encounteredAir ? '热空气没有连通的排气空位' : '容器已满，没有可排开液体的空间';
+      this.fullPass = this.roomPass;
       return false;
     }
 
@@ -222,6 +313,46 @@
       }
       e.swap(index, above);
       return true;
+    }
+
+    coast(index, direction, destination) {
+      const e = this.engine,
+        first = index + direction;
+      this.kineticSwap(index, first);
+      // A shallow current may cover a second open voxel. The swept slot and
+      // any displaced gas both take part in the physical exchange.
+      if (Math.abs(destination - index) > 1 && !e.cells[first + direction])
+        this.kineticSwap(first, first + direction);
+      return true;
+    }
+
+    kineticInto(id, i) {
+      if (!this.canSink(id, i)) return false;
+      if (
+        this.engine.cells[i] &&
+        this.deflectedOwner === this.engine.cells &&
+        this.deflected[i] === (this.engine.tick || 1)
+      ) {
+        this.engine.retryContact = true;
+        return false;
+      }
+      return true;
+    }
+
+    kineticSwap(from, to) {
+      const e = this.engine,
+        old = e.cells[to],
+        tick = e.tick || 1;
+      if (this.deflectedOwner !== e.cells) {
+        this.deflected = new Uint32Array(e.cells.length);
+        this.deflectedOwner = e.cells;
+      }
+      const carried = this.deflected[from] === tick;
+      e.swap(from, to);
+      // A real lower-density parcel is not a vacancy: the next row cannot
+      // immediately displace this same steam/flame/oil parcel again.
+      this.deflected[from] = old ? tick : 0;
+      this.deflected[to] = carried ? tick : 0;
     }
 
     flow(index, id, side) {
@@ -273,8 +404,8 @@
           this.rafts.push(below);
         }
       }
-      if (below < cells.length && this.canSink(id, below)) {
-        e.swap(index, below);
+      if (below < cells.length && this.kineticInto(id, below)) {
+        this.kineticSwap(index, below);
         return true;
       }
       const first = side === 0 ? -1 : 1;
@@ -286,7 +417,7 @@
         for (let direction = first, k = 0; k < 2; k++, direction = -direction) {
           if (x + direction < 0 || x + direction >= w) continue;
           const lateral = index + direction;
-          if ((cells[lateral] === id || this.canSink(id, lateral)) && this.canSink(id, lateral + w)) {
+          if ((cells[lateral] === id || this.canSink(id, lateral)) && this.kineticInto(id, lateral + w)) {
             let steep = true;
             for (let step = 2; step <= drop; step++) {
               const probe = lateral + step * w;
@@ -296,7 +427,7 @@
               }
             }
             if (!steep) continue;
-            e.swap(index, lateral + w);
+            this.kineticSwap(index, lateral + w);
             return true;
           }
         }
@@ -320,16 +451,14 @@
             }
             break;
           }
-          if (cells[next] && this.motion[cells[next]] !== GAS) break;
+          if (cells[next] && (this.motion[cells[next]] !== GAS || !this.kineticInto(id, next))) break;
           last = next;
           if (next + w < cells.length && this.canSink(id, next + w)) {
-            e.swap(index, next);
-            return true;
+            return this.coast(index, direction, next);
           }
         }
         if (loaded && last >= 0) {
-          e.swap(index, last);
-          return true;
+          return this.coast(index, direction, last);
         }
       }
       // One stationary exposed parcel can wake both arms of a connected pipe.
@@ -344,6 +473,275 @@
       return false;
     }
 
+    lateralRoute(from, edge, id, offset) {
+      const e = this.engine,
+        w = e.width,
+        cells = e.cells;
+      const fy = Math.floor(from / w),
+        ey = Math.floor(edge / w),
+        row = Math.max(fy, ey) + offset;
+      if (from % w === edge % w) {
+        const path = [from],
+          dy = Math.sign(edge - from) * w;
+        for (let i = from; i !== edge; ) {
+          i += dy;
+          if (cells[i] !== id) return null;
+          path.push(i);
+        }
+        return path;
+      }
+      if (row >= e.height) return null;
+      const dx = Math.sign((edge % w) - (from % w)),
+        path = [from];
+      let at = from;
+      while (Math.floor(at / w) < row) {
+        at += w;
+        if (cells[at] !== id) return null;
+        path.push(at);
+      }
+      while (at % w !== edge % w) {
+        at += dx;
+        if (cells[at] !== id) return null;
+        path.push(at);
+      }
+      while (at !== edge) {
+        at -= w;
+        if (cells[at] !== id) return null;
+        path.push(at);
+      }
+      return path;
+    }
+
+    treeRoute(from, edge, id) {
+      // The spanning tree was built from real face-adjacent liquid. This also
+      // works in folded channels and buried U-pipes with no open surface route.
+      const left = [from],
+        right = [];
+      let a = from,
+        b = edge;
+      while (a !== b) {
+        if (this.depth[a] >= this.depth[b]) {
+          a = this.parent[a];
+          left.push(a);
+        } else {
+          right.push(b);
+          b = this.parent[b];
+        }
+      }
+      for (let j = right.length - 1; j >= 0; j--) left.push(right[j]);
+      return left.every((i) => this.engine.cells[i] === id) ? left : null;
+    }
+
+    plainAir(i) {
+      const e = this.engine;
+      return (
+        e.cells[i] === 0 &&
+        e.temperature[i] === 20 &&
+        e.moisture[i] === 22 &&
+        !e.charge[i] &&
+        !e.oilResidue[i]
+      );
+    }
+
+    outlet(to, id, from) {
+      const e = this.engine,
+        w = e.width,
+        cells = e.cells;
+      if (this.plainAir(to)) return [to];
+      // Move the displaced steam, flame, oil or warm air one cell toward a
+      // nearby vent; only a neutral empty cell may traverse the pressure path.
+      for (const dir of [2, 0, 1]) {
+        let at = to;
+        const path = [to];
+        for (let n = 0; n < 10; n++) {
+          at = e.neighbor(at, dir);
+          if (
+            at < 0 ||
+            (cells[at] && this.motion[cells[at]] !== GAS && this.motion[cells[at]] !== LIQUID) ||
+            !this.canSink(id, at) ||
+            e.foliage?.layers.has(at)
+          )
+            break;
+          path.push(at);
+          if (this.plainAir(at)) return path;
+        }
+      }
+      // An entirely hot atmosphere may have no neutral vacancy. Complete a
+      // local counterflow above the surface so its gas parcels also move one
+      // site each. The last parcel is physically adjacent to the donor.
+      const fy = Math.floor(from / w),
+        ty = Math.floor(to / w),
+        row = Math.min(fy, ty) - 1;
+      const open = (i) =>
+        i >= 0 &&
+        i < cells.length &&
+        (cells[i] === 0 || this.motion[cells[i]] === GAS || this.motion[cells[i]] === LIQUID) &&
+        !e.foliage?.layers.has(i) &&
+        this.canSink(id, i);
+      if (row < 0 || !open(from - w)) return null;
+      const path = [to];
+      let at = to;
+      while (Math.floor(at / w) > row) {
+        at -= w;
+        if (!open(at)) return null;
+        path.push(at);
+      }
+      const dx = Math.sign((from % w) - (at % w));
+      while (at % w !== from % w) {
+        at += dx;
+        if (!open(at)) return null;
+        path.push(at);
+      }
+      while (at !== from - w) {
+        at += w;
+        if (!open(at)) return null;
+        path.push(at);
+      }
+      return path;
+    }
+
+    rotate(path) {
+      const e = this.engine,
+        cells = e.cells,
+        n = path.length,
+        last = path[n - 1],
+        id = cells[path[0]];
+      // A homogeneous uncoated liquid run changes occupancy only at its two
+      // faces. Shift the same registered particle fields one neighbour at a
+      // time without repeatedly opening and closing a hole in its interior.
+      let fast = n > 4 && [2, 11, 35, 36, 146].includes(id) && cells[last] === 0;
+      let boundary = n;
+      if (fast) {
+        for (let j = 0; j < n; j++) {
+          const at = path[j],
+            kind = cells[at];
+          if ((kind !== id && kind !== 0) || (boundary < n && kind !== 0) || e.foliage?.layers.has(at)) {
+            fast = false;
+            break;
+          }
+          if (!kind && boundary === n) boundary = j;
+        }
+      }
+      if (!fast) {
+        for (let j = n - 1; j > 0; j--) e.swap(path[j - 1], path[j]);
+        return;
+      }
+      if (this.fieldOwner !== cells) {
+        this.fieldOwner = cells;
+        this.parcelFields = ['cells', 'colors', 'life', 'created', ...window.MatterPhysics.movingFields].map(
+          (key) => e[key],
+        );
+      }
+      const polluted = id === 11 || !!e.pollution?.activeCount;
+      for (const field of this.parcelFields) {
+        const vacant = field[last];
+        for (let j = n - 1; j > 0; j--) field[path[j]] = field[path[j - 1]];
+        field[path[0]] = vacant;
+      }
+      const initial = path[0],
+        destination = path[boundary];
+      e.wake(initial);
+      e.wake(destination);
+      e.lightDirty[initial % e.width] = e.lightDirty[destination % e.width] = 1;
+      for (let j = 0; j < n; j++) {
+        const at = path[j];
+        e.processed[at] = e.tick;
+        e.active[at] = cells[at] ? 1 : 0;
+        if (e.burning[at] || e.burning[path[(j + 1) % n]]) e.lightDirty[at % e.width] = 1;
+        if (
+          j === 0 ||
+          j === boundary ||
+          e.temperature[at] !== 20 ||
+          e.burning[at] ||
+          e.rules.ambientTemperature !== 20
+        )
+          window.MatterThermal.touch(e, at);
+        if (polluted) e.pollution.touch(at);
+      }
+      e.frameDirty = true;
+      e.hasWork = true;
+      e.lastMoved = path[1];
+    }
+
+    relay(path, closed) {
+      const e = this.engine,
+        pass = this.pass,
+        stamp = this.moveStamp,
+        moves = this.moves;
+      if (!path || path.length < 2 || path.length > this.routeBudget) return false;
+      for (let j = 0; j < path.length - (closed ? 0 : 1); j++) {
+        const i = path[j];
+        if (stamp[i] === pass && moves[i] >= 3) return false;
+      }
+      const last = path[path.length - 1],
+        returnMoves = stamp[last] === pass ? moves[last] + 1 : 1;
+      // Reverse iteration vacates the downstream cell before filling it. Each
+      // real parcel advances just one face; color, heat and every other dynamic
+      // field travel together via the ordinary grid swap.
+      for (let j = path.length - 1; j > 0; j--) {
+        const a = path[j - 1],
+          b = path[j],
+          used = stamp[a] === pass ? moves[a] + 1 : 1;
+        stamp[b] = pass;
+        moves[b] = used;
+      }
+      this.rotate(path);
+      stamp[path[0]] = closed ? pass : 0;
+      moves[path[0]] = closed ? returnMoves : 0;
+      this.routeBudget -= path.length;
+      return true;
+    }
+
+    spreadGrain(column, destination, columns, liquid) {
+      const e = this.engine,
+        cells = e.cells,
+        w = e.width,
+        from = column.grains[0];
+      const direction = Math.sign(destination.x - column.x),
+        path = [from];
+      let current = from;
+      for (let x = column.x + direction; ; x += direction) {
+        const next = columns[x],
+          y = Math.floor(current / w);
+        if (!next || e.occupiedSurface?.[current] || this.raftMove[current] === this.raftPass) return null;
+        const edgeY = Math.floor(next.top / w);
+        let target = -1;
+        if (x !== destination.x && Math.abs(edgeY - y) <= 1 && this.lighterGrain(cells[next.top], liquid)) {
+          target = next.top;
+        } else {
+          const slotY = Math.max(y - 1, Math.min(y + 1, edgeY - 1));
+          if (slotY < 0 || slotY >= e.height) return null;
+          target = slotY * w + x;
+          if (cells[target]) return null;
+        }
+        if (e.occupiedSurface?.[target]) return null;
+        if (Math.floor(target / w) !== y) {
+          const side = current + direction,
+            vertical = target - direction;
+          const through = (n) => !cells[n] || cells[n] === liquid || this.lighterGrain(cells[n], liquid);
+          if (!through(side) && !through(vertical)) return null;
+        }
+        path.push(target);
+        if (!cells[target]) {
+          // A hot air parcel must not be sent back under the donor merely
+          // because the lighter grains above this water body are connected.
+          let route = path;
+          if (path.length > 2 && !this.plainAir(target)) {
+            const vent = this.outlet(target, cells[from], from);
+            if (!vent || vent.slice(1).some((i) => this.raftMove[i] === this.raftPass)) return null;
+            route = path.concat(vent.slice(1));
+          }
+          for (let k = route.length - 1; k > 0; k--) {
+            e.swap(route[k - 1], route[k]);
+            this.raftMove[route[k]] = this.raftPass;
+          }
+          return { column: next, index: target };
+        }
+        if (x === destination.x) return null;
+        current = target;
+      }
+    }
+
     settle() {
       this.settleRafts();
       if (!this.starts.length) return;
@@ -355,12 +753,19 @@
         this.seen = new Uint32Array(size);
         this.marked = new Uint32Array(size);
         this.queue = new Uint32Array(size);
+        this.parent = new Int32Array(size);
+        this.depth = new Int32Array(size);
+        this.edge = new Int32Array(size);
+        this.moveStamp = new Uint32Array(size);
+        this.moves = new Uint8Array(size);
       }
       if (++this.pass > 0xffffffff) {
         this.seen.fill(0);
+        this.moveStamp.fill(0);
         this.pass = 1;
       }
       const { seen, marked, queue, pass } = this;
+      this.routeBudget = Math.max(512, w * 36);
       for (const start of this.starts) {
         const id = cells[start];
         if (this.motion[id] !== LIQUID || seen[start] === pass) continue;
@@ -374,6 +779,8 @@
         let tail = 1;
         queue[0] = start;
         seen[start] = pass;
+        this.parent[start] = start;
+        this.depth[start] = 0;
         for (let head = 0; head < tail; head++) {
           const at = queue[head],
             x = at % w,
@@ -398,6 +805,8 @@
             if (cells[neighbor] === id) {
               if (seen[neighbor] !== pass) {
                 seen[neighbor] = pass;
+                this.parent[neighbor] = at;
+                this.depth[neighbor] = this.depth[at] + 1;
                 queue[tail++] = neighbor;
               }
             } else if (d !== 3 && marked[neighbor] !== component && this.canSink(id, neighbor)) {
@@ -405,6 +814,7 @@
               // Orthogonal connectivity keeps diagonal-only chambers sealed.
               if (d !== 2 && neighbor + w < size && this.canSink(id, neighbor + w)) continue;
               marked[neighbor] = component;
+              this.edge[neighbor] = at;
               targets.push(neighbor);
             }
           }
@@ -416,7 +826,34 @@
           const from = sources[k],
             to = targets[k];
           if (Math.floor(to / w) <= Math.floor(from / w)) break;
-          if (cells[from] === id && this.canSink(id, to)) e.swap(from, to);
+          if (
+            cells[from] !== id ||
+            !this.canSink(id, to) ||
+            (cells[to] && this.motion[cells[to]] !== GAS && this.motion[cells[to]] !== LIQUID) ||
+            !this.routeBudget
+          )
+            continue;
+          const edge = this.edge[to];
+          if (cells[edge] !== id) continue;
+          const out = this.outlet(to, id, from);
+          if (!out) continue;
+          let moved = false;
+          const offset = (k * 7 + e.tick) % 64;
+          for (const depth of [offset, Math.floor(offset / 3), 0]) {
+            const path = this.lateralRoute(from, edge, id, depth);
+            if (path && this.relay(path.concat(out), !this.plainAir(out[out.length - 1]))) {
+              moved = true;
+              break;
+            }
+          }
+          if (!moved) {
+            const path = this.treeRoute(from, edge, id);
+            if (path) moved = this.relay(path.concat(out), !this.plainAir(out[out.length - 1]));
+          }
+          if (!moved) {
+            e.active[from] = 1;
+            e.hasWork = true;
+          }
         }
       }
       this.starts.length = 0;
@@ -431,10 +868,12 @@
       if (!this.raftSeen) {
         this.raftSeen = new Uint32Array(size);
         this.raftQueue = new Uint32Array(size);
+        this.raftMove = new Uint32Array(size);
         this.raftPass = 0;
       }
       if (++this.raftPass > 0xffffffff) {
         this.raftSeen.fill(0);
+        this.raftMove.fill(0);
         this.raftPass = 1;
       }
       const seen = this.raftSeen,
@@ -508,14 +947,14 @@
             }
           }
           if (!best) continue;
-          const from = c.grains[0],
-            to = best.top - w;
-          if (!this.lighterGrain(cells[from], liquid) || cells[to]) continue;
-          e.swap(from, to);
+          const from = c.grains[0];
+          if (!this.lighterGrain(cells[from], liquid)) continue;
+          const filled = this.spreadGrain(c, best, columns, liquid);
+          if (!filled) continue;
           c.grains.shift();
           c.load--;
-          best.load++;
-          best.top = to;
+          filled.column.load++;
+          filled.column.top = Math.min(filled.column.top, filled.index);
           if (c.top === from) c.top = Math.min(c.grains[0] ?? size, c.water);
         }
         // A stack of density rho uses roughly rho/rho_liquid of its height

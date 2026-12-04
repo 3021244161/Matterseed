@@ -55,17 +55,40 @@ test('a normal-size water brush falls through a leafy curtain; the same broad so
   assert.ok(counts[0]>30);assert.equal(counts[1],0);
 });
 
-test('smoke and steam can rise through foliage while a stone ceiling blocks the same stream',()=>{
-  for(const gas of [20,12])for(const cap of [8,3]){
-    const e=world();curtain(e,cap);let overlap=false,above=false;
-    for(let t=0;t<29;t++){
-      if(t%4===0)e.paint(26,24,1,gas);
-      e.step();
-      for(const [i,l] of e.foliage.layers)if(l.id===8&&e.cells[i]===gas)overlap=true;
-      for(let y=3;y<16;y++)for(let x=18;x<34;x++)if(e.sample(x,y)===gas)above=true;
+test('smoke and steam can rise through foliage while a stone ceiling blocks the same stream',t=>{
+  function trial(gas,cap,initialTemperature=20){
+    const e=world();curtain(e,cap);
+    if(initialTemperature!==20)for(let i=0;i<e.cells.length;i++)if(e.cells[i]===cap){
+      e.temperature[i]=initialTemperature;window.MatterThermal.touch(e,i);
     }
-    assert.equal(overlap,cap===8);
-    assert.equal(above,cap===8);
+    const rows=new Set();let entered=null,exited=null,condensedBeforeExit=0;
+    // Give the continuing plume time to warm the initially cool canopy.
+    // The solid control gets the same input and the same observation window.
+    for(let frame=1;frame<=80;frame++){
+      if((frame-1)%4===0)e.paint(26,24,1,gas);
+      e.step();
+      for(const [i,l] of e.foliage.layers)if(l.id===8&&e.cells[i]===gas){
+        const y=Math.floor(i/e.width);
+        if(y>=16&&y<=20){rows.add(y);entered??=frame;}
+      }
+      if(exited===null){
+        for(let y=3;y<16;y++)for(let x=18;x<34;x++)if(e.sample(x,y)===gas)exited=frame;
+        if(exited===null)condensedBeforeExit=Math.max(condensedBeforeExit,water(e));
+      }
+    }
+    return {entered,exited,rows:rows.size,condensedBeforeExit};
+  }
+  for(const gas of [20,12]){
+    const canopy=trial(gas,8),solid=trial(gas,3);
+    assert.equal(canopy.rows,5,'the gas occupied every layer of the five-cell canopy');
+    assert.ok(canopy.entered>0&&canopy.exited>canopy.entered);
+    assert.equal(solid.entered,null);assert.equal(solid.exited,null);
+    if(gas===12){
+      const warm=trial(gas,8,50);
+      assert.ok(canopy.condensedBeforeExit>0,'ambient leaves cool some steam to real liquid water');
+      assert.ok(warm.exited>0&&warm.exited<canopy.exited,'a warmer canopy passes vapor earlier');
+      t.diagnostic(JSON.stringify({ambientSteam:canopy,warmSteam:warm,stoneSteam:solid}));
+    }
   }
 });
 
@@ -120,4 +143,6 @@ test('hot metal sharing a leaf cell transfers heat and can ignite the retained t
     if(leaf){maximum=Math.max(maximum,leaf.temperature);burning ||=leaf.burning>0;}
   }
   assert.ok(maximum>195);assert.ok(burning);
+  assert.ok(e.phaseEvents.some(event=>event.kind==='ignition' && event.layer==='foliage' &&
+    event.material===8 && event.x===20 && event.y===15));
 });

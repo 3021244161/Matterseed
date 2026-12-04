@@ -12,7 +12,7 @@
 <button id="play">暂停</button><button id="step">运行一步</button>
 <div id="extensions"></div>
 <canvas id="grid" width="416" height="232"></canvas><output id="observation" aria-live="polite"></output>
-<script src="../catalog.js"></script><script src="../landscape.js"></script><script src="../fields.js"></script><script src="../pollution.js"></script><script src="../physics.js"></script><script src="../fluids.js"></script><script src="../support.js"></script><script src="../foliage.js"></script><script src="../thermal.js"></script><script src="../botany.js"></script><script src="../geology.js"></script><script src="../engine.js"></script>
+<script src="../catalog.js"></script><script src="../landscape.js"></script><script src="../fields.js"></script><script src="../pollution.js"></script><script src="../physics.js"></script><script src="../fluids.js"></script><script src="../displacement.js"></script><script src="../support.js"></script><script src="../foliage.js"></script><script src="../thermal.js"></script><script src="../botany.js"></script><script src="../geology.js"></script><script src="../engine.js"></script>
 <script>
 'use strict';
 const el=id=>document.getElementById(id);
@@ -60,7 +60,7 @@ engine.onDiscover=id=>{
 };
 showGuide();
 </script>
-<script src="../aquatic.js"></script><script src="../electricity.js"></script><script src="../occupants.js"></script><script src="../systems.js"></script>
+<script src="../aquatic.js"></script><script src="../electricity.js"></script><script src="../respiration.js"></script><script src="../occupants.js"></script><script src="../systems.js"></script>
 <script>
 const session=new MatterSystems.Session(engine,'sandbox',512);
 const install=document.createElement('select');

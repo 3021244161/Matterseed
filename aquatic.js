@@ -88,7 +88,7 @@
     };
   }
 
-  const spawn = () => ({ saltStress: 0, salinity: 0 });
+  const spawn = (id) => ({ saltStress: 0, salinity: 0, airAccess: wet(id) ? 'gills' : 'stranded' });
   function canPlace(e, x, y) {
     if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= e.width || y >= e.height)
       return false;
@@ -217,6 +217,9 @@
       active = (s.tick + a.id) % period === 0;
     const habitat = sample(e, a.x, a.y, active && a.energy < 98);
     a.salinity = habitat.salinity;
+    const burial=habitat.wet?null:s.respiration.sample(a,pose(a,s.tick));
+    a.burialDepth=burial?.depth||0;a.burialLoad=Math.round(burial?.load||0);
+    a.airAccess=habitat.wet?'gills':burial?.covered?'buried':'stranded';
     const dose = Math.max(oilContact, habitat.oil || 0, window.MatterPollution.exposure(e, a.x, a.y));
     const toxic = s.oilDamage(a, dose);
     const temp = e.temperature[a.y * e.width + a.x],
@@ -240,7 +243,9 @@
     a.condition =
       heat || temp > 40
         ? 'heat'
-        : !habitat.wet && a.breath < 85
+        : burial?.covered
+          ? 'buried'
+          : !habitat.wet && a.breath < 85
           ? 'air'
           : a.chill >= 45
             ? 'cold'
@@ -262,7 +267,7 @@
       const [cause] = causes.reduce((largest, candidate) =>
         candidate[1] > largest[1] ? candidate : largest,
       );
-      retire(s, a, cause);
+      retire(s, a, cause === 'air' && burial?.covered ? 'buried' : cause);
       return false;
     }
     if (
@@ -276,7 +281,7 @@
       s.tick % 36 === 0
     )
       a.health = Math.min(100, a.health + 1);
-    if (!habitat.wet) onLand(s, a);
+    if (!habitat.wet && !burial?.covered) onLand(s, a);
     if (!active) return true;
     a.age++;
     a.cooldown = Math.max(0, a.cooldown - e.rules.growth);
@@ -341,8 +346,15 @@
     variants.set(key, pixels);
     return pixels;
   }
-  function draw(ctx, a, tick) {
+  function draw(ctx, a, tick, engine) {
+    const alpha=ctx.globalAlpha;
     for (const [dx, dy, key] of pose(a, tick)) {
+      if(engine){
+        const id=engine.sample(a.x+dx,a.y+dy);
+        const props=engine.materialProperties[id];
+        ctx.globalAlpha=id && !window.MatterFoliage.isLeaf(id) &&
+          (props.transport==='grain'||props.transport==='cohesive') ? alpha*props.transmission : alpha;
+      }
       ctx.fillStyle =
         key === 'b' && a.oilStress >= 50
           ? '#746e57'
@@ -351,6 +363,7 @@
             : palette[key];
       ctx.fillRect(a.x + dx, a.y + dy, 1, 1);
     }
+    if(engine)ctx.globalAlpha=alpha;
   }
   let fishIcon;
   function icon() {
