@@ -49,7 +49,7 @@ class AquaticUI(unittest.TestCase):
 
     def test_freshwater_fish_brine_recovery_and_exposed_seed_branch(self):
         self.ui.new(name='盐度对照池')
-        self.material(3, 1)
+        self.material(harness.construction_material(self.pg), 1)
         self.wall(177)
         self.wall(197)
         self.material(2, 3)
@@ -102,7 +102,7 @@ class AquaticUI(unittest.TestCase):
         self.ui.click('[data-tool="erase"]')
         self.pg.locator('#brush-size').fill('20')
         self.ui.point(195 if fish['x']<187 else 179, 225)
-        self.material(3, 1)
+        self.material(harness.construction_material(self.pg), 1)
         self.wall(177)
         self.wall(197)
         self.material(2, 6)

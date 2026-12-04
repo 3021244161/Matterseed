@@ -83,7 +83,7 @@
     accepts(i, id) {
       const e = this.e;
       let sift = false;
-      if (i >= 0 && i < e.cells.length && isLeaf(e.cells[i]) && e.support?.isSoil(id)) {
+      if (i >= 0 && i < e.cells.length && isLeaf(e.cells[i]) && e.support?.isLooseDeposit(id)) {
         const below = i + e.width;
         if (below < e.cells.length) {
           const lower = e.cells[below];
@@ -236,6 +236,18 @@
           this.afterWrite(i);
           continue;
         }
+        if (leaf.id === 16 && e.rules.gravity && this.mobile(id)) {
+          // Once a covered leaf becomes ash it has no attachment to the tree.
+          // Let it leave into an adjacent vacancy without consuming the carrier.
+          const floats = e.materialProperties[id].density > e.materialProperties[16].density;
+          const outlet = e.neighbor(i, floats ? 2 : 3);
+          if (outlet >= 0 && !e.cells[outlet] && !this.layers.has(outlet)) {
+            this.layers.delete(i);
+            this.show(outlet,leaf);
+            active(e,i);
+            continue;
+          }
+        }
         const wet = water.has(id),
           delta = e.temperature[i] - leaf.temperature;
         if (delta) {
@@ -273,6 +285,12 @@
           continue;
         }
         const leaf = this.layers.get(i);
+        if (e.forestResidue() === 0) {
+          this.layers.delete(i);
+          e.support.dirty = true;
+          active(e,i);
+          continue;
+        }
         leaf.id = 16;
         leaf.color = e.color(16);
         leaf.growthAge = 0;
@@ -295,7 +313,7 @@
       // During a validated rigid translation an earlier leaf in this same
       // vertical run may have just left behind loose soil. Move the next leaf
       // into its pore while retaining the actual soil parcel and both leaves.
-      const porousCarrier = this.mobile(carrier) || !!e.support?.isSoil(carrier);
+      const porousCarrier = this.mobile(carrier) || !!e.support?.isLooseDeposit(carrier);
       if (!hidden && !porousCarrier) return false;
       if (carrier && !porousCarrier) return false;
       const leaf = hidden || this.record(from);

@@ -155,9 +155,9 @@ test('orthogonal heat conduction does not wrap from the last screen column to th
 test('fire on a two-bank wood, oil and soil bridge reaches successive sections over time, not the distant tree ahead of the front', (t) => {
   function terrain(mode, x, y) {
     if (mode === 'sealed' && x === 344) return WALL;
-    if (y >= 201) return 3;
+      if (y >= 201) return 176;
     const bank = x < 47 || x > 366;
-    if (bank && y >= 151) return y < 156 ? 4 : 3;
+      if (bank && y >= 151) return y < 156 ? 4 : 176;
     if (!bank && y >= 175) return WATER;
     const span = x >= 24 && x <= 394 && (mode !== 'gap' || x < 340 || x > 361);
     if (span && y >= 148 && y <= 150) return WOOD;

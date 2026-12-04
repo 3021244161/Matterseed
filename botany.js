@@ -647,6 +647,7 @@
     react,
     step,
     describe,
+    isLivingWood: (e,i) => e.cells[i]===WOOD && e.colors[i]===livingWood,
     sowingHint(id) {
       const habitats = {
         land: '撒在湿润、有光的土层上',

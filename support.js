@@ -10,9 +10,10 @@
   const earth = new Set([4, 22, 37, 41, 66, 132, 153, 154, 155]);
   const WALL = 201;
   class Solver {
-    constructor(engine, motion) {
+    constructor(engine, motion, looseMinerals) {
       this.e = engine;
       this.motion = motion;
+      this.looseMinerals=looseMinerals;
       this.displacement=new window.MatterDisplacement.Displacement(engine,motion);
       const props = engine.materialProperties;
       this.family = new Uint8Array(motion.length);
@@ -23,7 +24,12 @@
         const frozen = p.spawnTemperature < 0;
         // Wood and foliage form a tree together. Neither an ice floe nor a
         // wooden raft bonds sideways to the stone wall of its container.
-        this.family[id] = frozen ? ICE : p.density <= 6 || id === 5 ? TIMBER : STONE;
+        // Walls are fixed bearings, never glue for the side face of another
+        // material. Different fabricated solids do not weld on contact.
+        const botanical=id===5||id===8||id===18||id===38||id===39||id===43||
+          (id>=105&&id<=131&&window.MatterSim.elements[id].category==='生命')||
+          [158,166,182,190,192].includes(id);
+        this.family[id] = id===WALL?250:frozen?ICE:botanical?TIMBER:id+4;
       }
       const n = engine.cells.length;
       this.labels = new Int32Array(n);
@@ -36,6 +42,18 @@
     }
     isSoil(id) {
       return earth.has(id);
+    }
+    isLooseDeposit(id){return earth.has(id)||this.looseMinerals.has(id);}
+    wakeMinerals(){
+      const e=this.e,w=e.width,n=e.cells.length;
+      for(let i=0;i<n-w;i++){
+        const id=e.cells[i];if(!this.looseMinerals.has(id))continue;
+        const x=i%w;
+        if(e.canSink(id,i+w)||(x>0&&(e.cells[i-1]===id||e.canSink(id,i-1))&&e.canSink(id,i+w-1))||
+           (x<w-1&&(e.cells[i+1]===id||e.canSink(id,i+1))&&e.canSink(id,i+w+1))){
+          e.active[i]=1;e.hasWork=true;
+        }
+      }
     }
     wakeSoil() {
       const e = this.e;
@@ -51,11 +69,11 @@
         x = i % w;
       // The finite angle-of-repose check can see at most three cells down.
       for (let row = i - w, depth = 0; row >= 0 && depth < 3; row -= w, depth++) {
-        if (x > 0 && earth.has(e.cells[row - 1])) {
+        if (x > 0 && this.isLooseDeposit(e.cells[row - 1])) {
           e.active[row - 1] = 1;
           e.hasWork = true;
         }
-        if (x + 1 < w && earth.has(e.cells[row + 1])) {
+        if (x + 1 < w && this.isLooseDeposit(e.cells[row + 1])) {
           e.active[row + 1] = 1;
           e.hasWork = true;
         }
@@ -81,8 +99,10 @@
     }
     changed(i, old, id) {
       if (this.family[old] || this.family[id]) this.dirty = true;
+      if(i>=this.e.width&&old!==id&&(this.motion[old]===1||this.motion[id]===1)&&
+         this.family[this.materialAt(i-this.e.width)])this.dirty=true;
       if (old === id) return;
-      if (earth.has(old) || this.family[old]) this.wakeSoilFan(i);
+      if (this.isLooseDeposit(old) || this.family[old]) this.wakeSoilFan(i);
       const wasLiquid = this.motion[old] === LIQUID,
         nowLiquid = this.motion[id] === LIQUID;
       if (wasLiquid) this.counts[old]--;
@@ -90,9 +110,13 @@
       if ((wasLiquid && !this.counts[old]) || (nowLiquid && this.counts[id] === 1)) this.refreshDensity();
     }
     exchanged(from, to, oldFrom, oldTo) {
+      if(!this.moving&&!this.dirty&&(this.motion[oldFrom]===1||this.motion[oldTo]===1)){
+        const w=this.e.width;
+        if((from>=w&&this.family[this.materialAt(from-w)])||(to>=w&&this.family[this.materialAt(to-w)]))this.dirty=true;
+      }
       if (!this.moving && (this.family[oldFrom] || this.family[oldTo])) this.dirty = true;
-      if (earth.has(oldFrom) || this.family[oldFrom]) this.wakeSoilFan(from);
-      if (earth.has(oldTo) || this.family[oldTo]) this.wakeSoilFan(to);
+      if (this.isLooseDeposit(oldFrom) || this.family[oldFrom]) this.wakeSoilFan(from);
+      if (this.isLooseDeposit(oldTo) || this.family[oldTo]) this.wakeSoilFan(to);
     }
     materialAt(i) {
       const e = this.e,
@@ -124,58 +148,115 @@
         if (x < w - 1) visit(below + 1);
       }
     }
-    components() {
-      const e = this.e,
-        cells = e.cells,
-        w = e.width,
-        n = cells.length,
-        labels = this.labels,
-        queue = this.queue;
-      this.dirty = false;
-      this.bodies = [];
-      this.byLabel = new Map();
-      labels.fill(0);
-      let number = 0;
-      for (let start = 0; start < n; start++) {
-        const f = this.family[this.materialAt(start)];
-        if (!f || labels[start]) continue;
-        const label = ++number;
-        let tail = 1,
-          mass = 0,
-          onFloor = false,
-          anchor = false;
-        queue[0] = start;
-        labels[start] = label;
-        const include = (j) => {
-          if (!labels[j] && this.family[this.materialAt(j)] === f) {
-            labels[j] = label;
-            queue[tail++] = j;
+    compressionMap() {
+      // Load can pass upward from a footing, or across a formed horizontal
+      // piece between bearing points. A ceiling cannot hang another object
+      // below it; a side contact never creates a vertical bearing.
+      const e=this.e,w=e.width,n=e.cells.length;
+      const held=this.compression||(this.compression=new Uint8Array(n));
+      held.fill(0);
+      for(let y=e.height-1;y>=0;y--){
+        const start=y*w,end=start+w;
+        for(let i=start;i<end;){
+          const family=this.family[this.materialAt(i)];
+          if(!family){
+            // A grain transmits a bearing only if the column beneath it can
+            // do so. A single floating seed is not a foundation for a slab.
+            if(this.motion[e.cells[i]]===1 && (i+w>=n || held[i+w]))held[i]=1;
+            i++;continue;
           }
-        };
-        for (let head = 0; head < tail; head++) {
-          const i = queue[head];
-          mass += e.materialProperties[this.materialAt(i)].density;
-          onFloor = onFloor || i >= n - w;
-          if (cells[i] === WALL) anchor = true;
-          this.neighbors(i, f, include);
+          let j=i+1;
+          while(j<end&&this.family[this.materialAt(j)]===family)j++;
+          if(family===250){held.fill(1,i,j);i=j;continue;}
+          let first=-1,last=-1,feet=0;
+          for(let at=i;at<j;at++){
+            const below=at+w;
+            if(below>=n||held[below]){
+              if(first<0)first=at;
+              last=at;feet++;
+            }
+          }
+          if(first>=0){
+            const middle=(i+j-1)/2;
+            const balanced=first>i && last<j-1 && feet>=Math.min(3,j-i) && first<=middle && last>=middle;
+            held.fill(1,balanced?i:first,balanced?j:last+1);
+          }
+          i=j;
         }
-        if (anchor || (onFloor && mass >= tail * this.maxLiquidDensity)) continue;
-        const members = Array.from(queue.subarray(0, tail)).sort((a, b) => a - b);
-        const top = [],
-          bottom = [],
-          edge = [];
-        for (const i of members) {
-          const x = i % w,
-            up = labels[i - w] !== label,
-            down = labels[i + w] !== label;
-          if (up) top.push(i);
-          if (down) bottom.push(i);
-          if (up || down || !x || x === w - 1 || labels[i - 1] !== label || labels[i + 1] !== label)
-            edge.push(i);
+      }
+      return held;
+    }
+    register(label,f,members) {
+      const e=this.e,w=e.width,n=e.cells.length,labels=this.labels;
+      let mass=0,onFloor=false;
+      for(const i of members){mass+=e.materialProperties[this.materialAt(i)].density;onFloor ||=i>=n-w;}
+      if(onFloor&&mass>=members.length*this.maxLiquidDensity)return;
+      members.sort((a,b)=>a-b);
+      const top=[],bottom=[],edge=[];
+      for(const i of members){
+        const x=i%w,up=labels[i-w]!==label,down=labels[i+w]!==label;
+        if(up)top.push(i);
+        if(down)bottom.push(i);
+        if(up||down||!x||x===w-1||labels[i-1]!==label||labels[i+1]!==label)edge.push(i);
+      }
+      const body={label,f,mass,members,top,bottom,edge,rho:mass/members.length};
+      this.bodies.push(body);this.byLabel.set(label,body);
+    }
+    components() {
+      const e=this.e,n=e.cells.length,labels=this.labels,queue=this.queue,held=this.compressionMap();
+      this.dirty=false;this.bodies=[];this.byLabel=new Map();labels.fill(0);
+      let number=0;
+      for(let start=0;start<n;start++){
+        const f=this.family[this.materialAt(start)];
+        if(!f||labels[start])continue;
+        const label=++number;let tail=1,supported=0,crown=0,root=false,grownRoot=false;
+        queue[0]=start;labels[start]=label;
+        const include=j=>{if(!labels[j]&&this.family[this.materialAt(j)]===f){labels[j]=label;queue[tail++]=j;}};
+        for(let head=0;head<tail;head++){
+          const i=queue[head],id=this.materialAt(i);
+          if(held[i]){
+            supported++;
+            if([5,107,128,158,166].includes(id))root=true;
+            if(e.plantKind[i]&&e.growthAge[i])grownRoot=true;
+          }
+          if(f===TIMBER&&window.MatterFoliage.isLeaf(id))crown++;
+          this.neighbors(i,f,include);
         }
-        const body = { label, f, mass, members, top, bottom, edge, rho: mass / members.length };
-        this.bodies.push(body);
-        this.byLabel.set(label, body);
+        if(f===250)continue;
+        const members=Array.from(queue.subarray(0,tail));
+        // A rooted tree carries its living crown through its trunk. Empty
+        // timber, loose fibres and fabricated panels are not living branches.
+        if(f===TIMBER && supported<tail && ((root&&crown>=6)||grownRoot)){
+          // Transfer trunk support into living tissue, not every player-built
+          // wooden object that happens to touch the outside of this tree.
+          let alive=0;
+          for(const i of members)if(held[i])queue[alive++]=i;
+          const connect=j=>{
+            if(labels[j]!==label||held[j])return;
+            const layer=e.foliage?.at(j),id=layer?.id??e.cells[j];
+            const native=(layer?.created??e.created[j])===0;
+            const grown=(layer?.plantKind??e.plantKind[j])||(layer?.growthAge??e.growthAge[j]);
+            if(native||grown||window.MatterFoliage.isLeaf(id)||window.MatterBotany.isLivingWood(e,j)){
+              held[j]=1;queue[alive++]=j;
+            }
+          };
+          for(let head=0;head<alive;head++)this.neighbors(queue[head],f,connect);
+          supported=alive;
+        }
+        if(!supported||supported===tail){
+          this.register(label,f,members);
+          continue;
+        }
+        // Partition an overhang from the part supported below. Each piece
+        // keeps its shape as it falls and is re-evaluated when it meets a bed.
+        for(const seed of members){
+          if(labels[seed]!==label)continue;
+          const part=++number,kind=held[seed];let count=1;
+          queue[0]=seed;labels[seed]=part;
+          const add=j=>{if(labels[j]===label&&held[j]===kind){labels[j]=part;queue[count++]=j;}};
+          for(let head=0;head<count;head++)this.neighbors(queue[head],f,add);
+          this.register(part,f,Array.from(queue.subarray(0,count)));
+        }
       }
     }
     liquid(i) {
@@ -293,7 +374,7 @@
       const e = this.e,
         w = e.width;
       body.cargo = new Set();
-      const cargo = (id) => earth.has(id) || this.motion[id] === LIQUID;
+      const cargo = (id) => this.isLooseDeposit(id) || this.motion[id] === LIQUID;
       const toes = body.top.filter((i) => i >= w && cargo(e.cells[i - w]));
       if (!toes.length) return 0;
       // The surrounding reservoir supports a hull from below. A separate
@@ -560,7 +641,14 @@
           if(this.motion[e.cells[j]]===1)this.yieldGrains(j,body,preview);
         }
         wet=carried.some(i=>this.motion[e.cells[i+delta]]===LIQUID);
-        plan=wet?this.displacement.prepare(carried,body,dir):null;
+        // A grain shifted to make room for the leading face has already
+        // moved this tick. Route the subsequent liquid displacement around it.
+        let compressed=null;
+        if(wet&&grainMoves.length){
+          compressed=new Set();
+          for(const pair of grainMoves)for(const i of pair)if(this.motion[e.cells[i]]===1)compressed.add(i);
+        }
+        plan=wet?this.displacement.prepare(carried,body,dir,compressed):null;
       }finally{
         for(let j=grainMoves.length-1;j>=0;j--){
           const [a,b]=grainMoves[j],type=e.cells[a];e.cells[a]=e.cells[b];e.cells[b]=type;
@@ -621,6 +709,10 @@
           if (this.labels[j] !== part.label && this.family[this.materialAt(j)] === part.f) this.dirty = true;
         };
         for (const i of part.edge) this.neighbors(i, part.f, join);
+        if(dir>0&&!this.dirty&&part.bottom.some(i=>{
+          const j=i+w;
+          return j>=e.cells.length||this.family[this.materialAt(j)]||this.motion[e.cells[j]]===1;
+        }))this.dirty=true;
       }
       return true;
     }

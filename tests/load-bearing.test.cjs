@@ -63,11 +63,11 @@ test('a stone load travels down with its raft, through a second bearing material
   assert.deepEqual(e.snapshot(),clone.snapshot());assert.equal(count(e,2),water);
 });
 test('a real shore pier supports a loaded span until it is cut',()=>{
-  const e=basin();for(let y=18;y<e.height-1;y++)e.write(y*e.width+12,24);
+  const e=basin();for(let y=18;y<e.height-1;y++)for(const x of [10,30])e.write(y*e.width+x,201);
   for(let x=10;x<=30;x++)e.paint(x,17,0,5);
   for(let k=0;k<30;k++){e.externalLoads=[{x:26,y:17,mass:400}];e.step();}
   assert.equal(e.sample(26,17),5);
-  for(let y=18;y<e.height-1;y++)if(e.sample(12,y)===24)e.paint(12,y,0,0,'erase');
+  for(let y=18;y<e.height-1;y++)for(const x of [10,30])e.paint(x,y,0,0,'erase');
   for(let k=0;k<45;k++){e.externalLoads=[{x:26,y:top(e,5,26),mass:400}];e.step();}
   assert.equal(top(e,5,26),e.height-2);
 });

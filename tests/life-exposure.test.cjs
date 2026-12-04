@@ -99,7 +99,7 @@ test('temperature exposure accumulates, eases after warming and continues identi
 test('unsupported devices and houses fall, and removal of their footing releases them',()=>{
   const w=world(),{engine,sys}=w;
   sys.place('pump',13,2);sys.homes.push({id:sys.nextId++,x:42,y:3});
-  for(let y=21;y<w.height;y++){engine.write(y*w.width+13,3);engine.write(y*w.width+42,3);}
+  for(let y=21;y<w.height;y++){engine.write(y*w.width+13,176);engine.write(y*w.width+42,176);}
   for(let i=0;i<35;i++)sys.advance();
   assert.equal(sys.devices[0].y,20);assert.equal(sys.homes[0].y,20);
   for(let y=21;y<w.height-1;y++){engine.write(y*w.width+13,0);engine.write(y*w.width+42,0);}

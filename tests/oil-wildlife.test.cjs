@@ -8,7 +8,7 @@ require('../systems.js');
 const { Engine } = window.MatterSim,
   { Session } = window.MatterSystems;
 const W = 2,
-  STONE = 3,
+  MASONRY = 176,
   OIL = 11,
   BRINE = 35;
 function make(width, height, read) {
@@ -25,7 +25,7 @@ function make(width, height, read) {
 }
 const waterway = (width = 25, split = false) =>
   make(width, 16, (x, y) => {
-    if (x === 0 || x === width - 1 || y >= 14 || (split && x === Math.floor(width / 2))) return STONE;
+    if (x === 0 || x === width - 1 || y >= 14 || (split && x === Math.floor(width / 2))) return MASONRY;
     if (y === 13) return W;
     return y >= 10 && (!split || x < Math.floor(width / 2)) ? OIL : 0;
   });
@@ -48,7 +48,7 @@ function refresh(e) {
     }
 }
 function dryTerminal() {
-  const v = make(37, 26, (x, y) => (x === 0 || x === 36 || y >= 24 ? STONE : y >= 21 ? OIL : 0));
+  const v = make(37, 26, (x, y) => (x === 0 || x === 36 || y >= 24 ? MASONRY : y >= 21 ? OIL : 0));
   assert.ok(v.s.place('resident', 18, 14).ok);
   return v;
 }
@@ -130,7 +130,7 @@ test('a solid barrier protects the adjacent clean chamber, while a pure brine co
   assert.equal(protectedFish.health, 100);
   assert.equal(protectedFish.oilStress, 0);
   assert.equal(s.counters.oilDeaths, 1);
-  const brine = make(24, 16, (x, y) => (x === 0 || x === 23 || y >= 14 ? STONE : y >= 8 ? BRINE : 0));
+  const brine = make(24, 16, (x, y) => (x === 0 || x === 23 || y >= 14 ? MASONRY : y >= 8 ? BRINE : 0));
   const saltFish = fishIn(brine.s, 10, 10);
   run(brine.s, 210);
   assert.equal(saltFish.oilStress, 0);
@@ -139,7 +139,7 @@ test('a solid barrier protects the adjacent clean chamber, while a pure brine co
 });
 test('a fish confined immediately beside a one-pixel partition cannot sense oil through the wall with its tail', () => {
   const { e, s } = make(15, 16, (x, y) =>
-    x === 0 || x === 10 || x >= 12 || y >= 14 ? STONE : y === 13 ? W : x < 10 && y >= 10 ? OIL : 0,
+    x === 0 || x === 10 || x >= 12 || y >= 14 ? MASONRY : y === 13 ? W : x < 10 && y >= 10 ? OIL : 0,
   );
   run(s, 610);
   const a = fishIn(s, 11, 13);
@@ -153,7 +153,7 @@ test('a fish confined immediately beside a one-pixel partition cannot sense oil 
   assert.equal(a.oilStress, 0);
 });
 test('blocked plume pixels are excluded in each pose, but direct contact with the hot wall and an unobstructed hot pixel still hurt', () => {
-  const { e, s } = make(23, 24, (x, y) => (x === 10 || y >= 22 ? STONE : x < 10 ? OIL : 0));
+  const { e, s } = make(23, 24, (x, y) => (x === 10 || y >= 22 ? MASONRY : x < 10 ? OIL : 0));
   for (let i = 0; i < e.cells.length; i++) if (e.cells[i] === OIL) e.temperature[i] = 650;
   for (const type of ['fish', 'resident', 'grazer']) {
     const a = s.spawn(type, 11, 18);
@@ -238,7 +238,7 @@ test('a fish body touching a surface slick responds before waterborne oil reache
 test('oil-bearing water touching a wading resident causes chronic injury without a remaining free slick; deeper immersion can instead kill from lack of air', () => {
   for (const depth of [4, 5]) {
     const { e, s } = make(23, 22, (x, y) =>
-      x === 0 || x === 22 || y >= 20 ? STONE : y >= 20 - depth ? W : y >= 8 ? OIL : 0,
+      x === 0 || x === 22 || y >= 20 ? MASONRY : y >= 20 - depth ? W : y >= 8 ? OIL : 0,
     );
     run(s, 2200);
     skim(e);
@@ -266,7 +266,7 @@ test('oil-bearing water touching a wading resident causes chronic injury without
 });
 test('rain rinses a stained leaf into real water and soil; residual plus weathered units never change without collection', (t) => {
   function garden() {
-    const v = make(23, 24, (x, y) => (x === 0 || x === 22 || y >= 22 ? STONE : y === 21 ? 37 : 0));
+    const v = make(23, 24, (x, y) => (x === 0 || x === 22 || y >= 22 ? MASONRY : y === 21 ? 37 : 0));
     v.e.rules.gravity = 0;
     v.e.paint(11, 20, 0, 38);
     run(v.s, 100);

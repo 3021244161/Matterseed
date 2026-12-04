@@ -9,7 +9,7 @@ const { Engine } = window.MatterSim;
 const AIR = 0,
   SAND = 1,
   WATER = 2,
-  STONE = 3,
+  WALL = 201,
   SEED = 7,
   OIL = 11,
   PUMICE = 51;
@@ -24,8 +24,8 @@ function tank({ layers = 1, material = SEED, medium = WATER, narrow = false, dry
   for (let y = 0; y < height; y++)
     for (let x = 0; x < width; x++) {
       let id = AIR;
-      if (y >= bottom || x === 0 || x === width - 1 || (narrow && x !== center)) id = STONE;
-      else if (y >= surface) id = dry ? STONE : medium;
+      if (y >= bottom || x === 0 || x === width - 1 || (narrow && x !== center)) id = WALL;
+      else if (y >= surface) id = dry ? WALL : medium;
       else if (y >= surface - layers) id = material;
       cells[y * width + x] = id;
     }

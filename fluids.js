@@ -365,7 +365,7 @@
         if (this.rise(index, id)) return true;
         if (
           below < cells.length &&
-          e.support?.isSoil(id) &&
+          e.support?.isLooseDeposit(id) &&
           this.motion[cells[below]] === POWDER &&
           e.materialProperties[cells[below]].density < e.materialProperties[id].density
         ) {
@@ -392,7 +392,7 @@
             return true;
           }
           let mass = e.materialProperties[id].density;
-          for (let up = index - w; up >= 0 && e.support.isSoil(cells[up]); up -= w)
+          for (let up = index - w; up >= 0 && e.support.isLooseDeposit(cells[up]); up -= w)
             mass += e.materialProperties[cells[up]].density;
           this.pressSurface(x, Math.floor(below / w), mass);
         }

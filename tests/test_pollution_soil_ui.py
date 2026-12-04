@@ -68,19 +68,30 @@ class PollutionSoilAcceptance(unittest.TestCase):
         if natural:
             native=self.p.export()
             options=[]
-            for y in range(94,111):
-                for x in range(87,125):
-                    if native[y*416+x] not in (3,4,27,52):continue
+            revised=harness.game_version(self.pg)>=(1,3,3)
+            ys=range(88,124) if revised else range(94,111)
+            xs=range(75,125) if revised else range(87,125)
+            terrain=(3,4,27,52,77,78,176,178) if revised else (3,4,27,52)
+            for y in ys:
+                for x in xs:
+                    if native[y*416+x] not in terrain:continue
                     if all(native[(y+dy)*416+x+dx]==0 for dy in range(-1,12) for dx in range(2,30)):
                         options.append((x,y))
             self.assertTrue(options)
             at_x,at_y=max(options)
         else:
-            self.material(3,2)
-            self.p.stroke(at_x,231,at_x,at_y-16)
+            self.material(harness.construction_material(self.pg),2)
+            independent_support=harness.game_version(self.pg)>=(1,3,3)
+            first_top=at_y+3 if independent_support and geometry=="bridge" else at_y-16
+            self.p.stroke(at_x,231,at_x,first_top)
             if geometry=="bridge":
                 self.p.stroke(at_x+29,231,at_x+29,at_y+3)
             if geometry in ("platform","cut"):
+                if independent_support:
+                    # A glass board touching the side of a masonry column cannot
+                    # hang from it. Give the board genuine bearings under both ends.
+                    for x in (at_x+3,at_x+33):
+                        self.p.stroke(x,231,x,at_y+8)
                 self.material(19,2)
                 self.p.stroke(at_x,at_y+4,at_x+34,at_y+4)
         self.material(id,1)
@@ -237,10 +248,49 @@ class PollutionSoilAcceptance(unittest.TestCase):
         self.u.click("#dialog-close")
         self.erase(1);self.u.point(x,y)
         self.assertEqual(self.p.export()[i],0)
-        self.p.steps(36)
-        fallen=self.p.export()
-        self.assertEqual(fallen[104*416+71],0)
-        self.assertEqual(fallen[99*416+65],0)
+        if harness.game_version(self.pg)<(1,3,3):
+            self.p.steps(36)
+            fallen=self.p.export()
+            self.assertEqual(fallen[104*416+71],0)
+            self.assertEqual(fallen[99*416+65],0)
+            return
+
+        # Follow the player's five copper pixels and the old rocks' actual
+        # pigments. A falling tree can occupy a vacated rock coordinate later.
+        start=harness.occupied_records(self.checkpoint()["engine"])
+        copper={i:r[1:4] for i,r in start.items() if r[0]==32}
+        section={i:r[1:4] for i,r in start.items() if r[0]==3 and 56<=i%416<=78 and 96<=i//416<=110}
+        self.assertEqual(len(copper),5);self.assertGreater(len(section),200)
+        self.assertEqual(start[99*416+65][:4],bytes.fromhex("03786760"))
+        initial_y=min(i//416 for i in copper);last=0;track=[]
+        for t in (20,36,60,100):
+            self.p.steps(t-last);last=t
+            frame=self.checkpoint()["engine"];now=harness.occupied_records(frame)
+            remaining={i:r[1:4] for i,r in now.items() if r[0]==32}
+            self.assertEqual(Counter(remaining.values()),Counter(copper.values()))
+            self.assertGreaterEqual(min(i//416 for i in remaining),initial_y+min(t,36)-2)
+            held=sum(i in now and now[i][0]==3 and now[i][1:4]==rgb for i,rgb in section.items())
+            self.assertEqual(held,0)
+            self.assertNotIn(104*416+71,remaining)
+            g=harness.decode_cells(frame);site=99*416+65
+            self.assertIn(g[site],(0,5))
+            if g[site]==5:
+                self.assertTrue(self.canopy_reaches_ground(g,site))
+            track.append([t,g[site],held,sorted(i//416 for i in remaining)])
+        self.write_audit("legacy-island-release",track)
+
+    @staticmethod
+    def canopy_reaches_ground(grid, start):
+        queue=[start];seen={start}
+        for i in queue:
+            below=i+416
+            if below>=len(grid) or grid[below] in (3,4,27,52,176,201):
+                return True
+            for dx,dy in ((0,1),(-1,0),(1,0),(-1,1),(1,1)):
+                x=i%416+dx;j=i+dx+dy*416
+                if 0<=x<416 and j<len(grid) and j not in seen and grid[j] in (5,8,38):
+                    seen.add(j);queue.append(j)
+        return False
 
     def test_underwater_soil_loam_and_mud_cannot_rise_or_disappear(self):
         pool=self.p.fresh_load_pool();rows=[]

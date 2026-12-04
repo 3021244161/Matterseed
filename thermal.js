@@ -379,6 +379,7 @@
     if (--e.burning[i] === 0) {
       if (id === WOOD) change(e, i, EMBER, 510, 'char');
       else if (id === COAL || id === CHARCOAL) change(e, i, EMBER, 590, 'coalbed');
+      else if (property(e,i).forestFuel) change(e,i,e.forestResidue(),145);
       else change(e, i, id === OIL ? SMOKE : ASH, id === OIL ? 112 : 145);
       return;
     }
@@ -482,7 +483,7 @@
       return;
     }
     if (!heat && id === EMBER) {
-      change(e, i, ASH, 45);
+      change(e, i, e.emberResidue(i), 45);
       return;
     }
     if (!heat && e.burning[i]) {

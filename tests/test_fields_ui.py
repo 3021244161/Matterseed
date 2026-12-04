@@ -57,7 +57,8 @@ class FieldDisplay(unittest.TestCase):
     def oil_chamber(self):
         # Four glass rows (115..118), two air rows, oil immediately above
         # the sheet and the r20 fire circle centred on the reported grid point.
-        self.radius(1);self.material(201);self.ui.point(107,116);self.ui.point(184,116)
+        self.radius(1);self.material(201)
+        for x in [109,182]:self.stroke(x,120,x,127)
         self.material(19)
         for y in [116,117]:self.stroke(108,y,183,y)
         for x in [109,182]:self.stroke(x,106,x,115)

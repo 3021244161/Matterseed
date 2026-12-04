@@ -192,7 +192,9 @@
     const [number, name, english, profile, shape, hue, description] = line.split('|');
     const [category,state,motion,density] = bodies[profile];
     const [shadow,base,light,highlight] = pigments[hue].split(' ');
-    return { id:Number(number),name,english,category,state,description,shape,motion,density,
+    const rawMineral=profile==='mineral'||profile==='stone'||profile==='lumina';
+    return { id:Number(number),name,english,category,state:rawMineral?'颗粒':state,description,shape,
+      motion:rawMineral?1:motion,density,rawMineral,
       swatches:[base,shadow,light,highlight] };
   });
 

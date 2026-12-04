@@ -109,7 +109,7 @@ test('deer forage, breed, pass down alleles and return compost when starved',()=
 test('butterflies feed, leave pollinated seeds and deplete a flower until its nectar regrows',()=>{
   const world=blank('genesis'),{sys,engine}=world;
   for(let x=2;x<40;x++)engine.paint(x,19,0,3);
-  for(let y=20;y<engine.height;y++)engine.paint(15,y,0,3);
+  for(let y=20;y<engine.height;y++)for(let x=2;x<40;x++)engine.paint(x,y,0,176);
   engine.write(18*engine.width+15,38);sys.place('pollinator',15,17);
   run(world,8);
   assert.equal(sys.counters.pollinated,1);

@@ -61,15 +61,14 @@ test('saltwater exposure accumulates damage, and copper resists longer than iron
   run(e,60);assert.equal(e.inspect(4,8).id,31);assert.equal(e.inspect(14,8).id,32);
 });
 
-test('magnetite attracts an isolated iron particle, while a fixed beam remains anchored',()=>{
+test('a loose iron grain can slide beside masonry toward magnetite; a physical barrier stops it',()=>{
   const e=make(),floor=e.height-1;
-  e.paint(5,floor,0,70);e.paint(10,floor,0,33);
-  for(let y=floor-1;y<=floor;y++)e.paint(8,y,0,3);
-  e.paint(8,floor-2,0,33);
+  e.paint(4,floor,0,70);e.paint(10,floor,0,33);
+  e.paint(7,floor,0,201);
   run(e,18);
-  assert.equal(e.sample(8,floor-2),33);
-  // The anchored sample above is in the way of a straight path; test the free
-  // grain on a second bare stretch of the same floor.
+  assert.equal(e.sample(8,floor),33);
+  // A neighbouring wall above this second sample supplies no horizontal glue.
+  e.paint(22,floor-1,0,201);
   e.paint(17,floor,0,70);e.paint(22,floor,0,33);run(e,18);
   assert.equal(e.sample(18,floor),33);assert.equal(e.sample(22,floor),0);
 });

@@ -127,6 +127,7 @@
         moltenProduct,
         ignitionPoint: !fuel ? 32000 : oil ? 235 : wood ? 230 : has([29, 30, 44], id) ? 325 : 195,
         flammability: !fuel ? 0 : oil ? 0.96 : wood ? 0.68 : has([29, 30, 44], id) ? 0.5 : 0.78,
+        forestFuel: wood || (plant && !soil),
         conductivity: metal
           ? id === 32
             ? 1
@@ -382,20 +383,14 @@
       const span = distance[i],
         p = e.materialProperties[e.cells[i]];
       if (span <= 2 || span > 1 + 6 * p.magneticResponse) continue;
-      let anchored = false,
-        toward = -1;
+      let toward = -1;
       for (let d = 0; d < 4; d++) {
         const j = e.neighbor(i, d);
         if (j < 0) continue;
         const id = e.cells[j];
-        if (!id) {
-          if (toward < 0 && distance[j] === span - 1) toward = j;
-        } else if (e.materialProperties[id].transport === 'cohesive') {
-          anchored = true;
-          break;
-        }
+        if (!id && distance[j] === span - 1) { toward = j; break; }
       }
-      if (!anchored && toward >= 0) {
+      if (toward >= 0) {
         e.swap(i, toward);
         e.hasWork = true;
       }

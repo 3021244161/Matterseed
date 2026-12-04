@@ -36,8 +36,8 @@ test('flower has a rooted seed, visible shoot, leaves and then a blossom at sepa
   for(let gx=0;gx<e.width;gx++)e.paint(gx,floor,0,37);
   // Granular loam needs a real planter base; a single post cannot suspend an
   // entire bed through the soil's side faces.
-  for(let gx=0;gx<e.width;gx++)e.paint(gx,floor+1,0,3);
-  for(let y=floor+1;y<e.height;y++)e.paint(x,y,0,3);
+  for(let gx=0;gx<e.width;gx++)e.paint(gx,floor+1,0,176);
+  for(let y=floor+2;y<e.height;y++)for(const pier of [0,e.width-1])e.paint(pier,y,0,176);
   e.paint(x,2,0,38);
   const root=(floor-1)*e.width+x;
   advance(e,20);
@@ -97,7 +97,7 @@ test('watering activates a dry bed and an opaque roof stops growth until the sky
   e.paint(x,y+1,0,4);e.paint(x,y,0,38);
   advance(e,90);
   assert.equal(e.growthAge[root],0);
-  for(let gx=0;gx<e.width;gx++)e.paint(gx,6,0,3);
+  for(let gx=0;gx<e.width;gx++)e.paint(gx,6,0,176);
   e.paint(x-1,y,0,2);advance(e,90);
   assert.equal(e.light[root],0);
   assert.equal(e.growthAge[root],0);
@@ -128,7 +128,7 @@ test('aquatic propagules require their water habitat and fungi can mature withou
     advance(e,100);assert.ok(e.cells.includes(crop));
   }
   const {engine:e}=bed();e.rules.gravity=0;
-  for(let x=0;x<e.width;x++)e.paint(x,4,0,3);
+  for(let x=0;x<e.width;x++)e.paint(x,4,0,176);
   e.paint(11,13,0,15);e.paint(11,12,0,42);
   advance(e,100);
   assert.equal(e.light[12*e.width+11],0);assert.ok(e.cells.includes(43));
@@ -165,8 +165,8 @@ test('the widest sowing brush leaves space for seedlings on real turf and for li
 
 test('default-size pours complete the compost, germination, flower and reseeding experiment under gravity',()=>{
   const {engine:e,events}=bed(64,45);
-  for(let x=0;x<64;x++)e.paint(x,38,0,3);
-  for(let y=15;y<38;y++){e.paint(8,y,0,3);e.paint(56,y,0,3);}
+  for(let x=0;x<64;x++)e.paint(x,38,0,176);
+  for(let y=15;y<38;y++){e.paint(8,y,0,176);e.paint(56,y,0,176);}
   e.paint(31,26,5,41);advance(e,65);
   e.paint(31,16,5,2);advance(e,100);
   assert.ok(events.includes('soilcycle'));

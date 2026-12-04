@@ -28,7 +28,7 @@ require('../engine.js');
 require('../systems.js');
 const { Engine } = window.MatterSim;
 const WATER = 2,
-  STONE = 3,
+  WALL = 201,
   GRAIN = 7,
   OIL = 11,
   WILLOW = 113;
@@ -95,7 +95,7 @@ function scatter(e, x, y, radius, pulses, spacing, wait) {
 
 test('repeated real willow brush strokes disperse on the default island lake; the same dry brush makes a heap', (t) => {
   const wet = make(window.MatterLandscape.generate('hanging'));
-  const dry = make(scene(416, 232, (x, y) => (y >= 177 ? STONE : 0)));
+  const dry = make(scene(416, 232, (x, y) => (y >= 177 ? WALL : 0)));
   const water = volume(wet, WATER);
   const lake = scatter(wet, 196, 156, 5, 50, 5, 220),
     land = scatter(dry, 196, 156, 5, 50, 5, 220);
@@ -112,20 +112,41 @@ test('repeated real willow brush strokes disperse on the default island lake; th
   assert.equal(volume(wet, WATER)+lake.absorbed, water);
 });
 
-test('a radius-ten lake brush adds a larger load without losing water or climbing the falls', (t) => {
-  const e = make(window.MatterLandscape.generate('hanging')),
-    before = volume(e, WATER);
-  const result = scatter(e, 208, 168, 10, 26, 6, 360);
-  t.diagnostic(JSON.stringify(result));
-  assert.ok(result.count > 400 && result.width > 95 && result.submerged > 80);
-  assert.ok(result.top >= 155);
-  assert.equal(volume(e, WATER)+result.absorbed, before);
+test('a radius-ten brush disperses a substantial load on the playable lake and in a matched clear basin', (t) => {
+  // Use the same bank station as the radius-five player-input comparison.
+  // The authored terrain around x208 can shed rock, soil and foliage into
+  // the surface. Keep x208 as a separate controlled, unobstructed experiment.
+  const flume = scene(416, 232, (x,y) => {
+    if(y>=201 || ((x===132 || x===316) && y>=144)) return WALL;
+    return y>=177 && x>132 && x<316 ? WATER : 0;
+  });
+  for(const [site,x,e] of [
+    ['floating-island bank',196,make(window.MatterLandscape.generate('hanging'))],
+    ['clear basin',208,make(flume)],
+  ]){
+    const dry=make(scene(416,232,(_x,y)=>y>=177?WALL:0));
+    const before=volume(e,WATER);
+    const result=scatter(e,x,168,10,26,6,360),control=scatter(dry,x,168,10,26,6,360);
+    t.diagnostic(JSON.stringify({site,x,water:before,lake:result,dry:control}));
+    assert.ok(result.count>400 && result.count>control.count);
+    assert.ok(result.width>95 && result.width>2*control.width);
+    assert.ok(result.left<control.left && result.right>control.right);
+    assert.ok(result.submerged>80 && result.submerged>result.count*.25);
+    assert.equal(control.submerged,0);
+    assert.ok(result.top>=155);
+    assert.equal(volume(e,WATER)+result.absorbed,before);
+    if(site==='clear basin'){
+      assert.equal(before,4392);
+      assert.equal(result.absorbed,0);
+      assert.equal(volume(e,WATER),4392);
+    }
+  }
 });
 
 test('the exact submerged brush cell receives an intact propagule; the same seed rises in water and sinks in oil', () => {
   for (const medium of [WATER, OIL]) {
     // One-pixel static well, with a closed stone floor and continuous side walls.
-    const e = make(scene(15, 40, (x, y) => (x === 7 && y < 38 ? (y >= 10 ? medium : 0) : STONE)));
+    const e = make(scene(15, 40, (x, y) => (x === 7 && y < 38 ? (y >= 10 ? medium : 0) : WALL)));
     const total = volume(e, medium);
     assert.equal(e.paint(7, 29, 0, WILLOW), 1);
     assert.equal(e.sample(7, 29), GRAIN);
@@ -144,7 +165,7 @@ test('the exact submerged brush cell receives an intact propagule; the same seed
 
 test('a sealed pool admits only its real free volume, stores its load below the waterline and reports when full', () => {
   const e = make(
-    scene(28, 24, (x, y) => (x === 0 || x === 27 || y === 0 || y >= 23 ? STONE : y >= 7 ? WATER : 0)),
+    scene(28, 24, (x, y) => (x === 0 || x === 27 || y === 0 || y >= 23 ? WALL : y >= 7 ? WATER : 0)),
   );
   const water = volume(e, WATER),
     capacity = volume(e, 0);
@@ -170,7 +191,7 @@ test('a sealed pool admits only its real free volume, stores its load below the 
 });
 
 test('a v2 sleeping surface pile wakes on load, and a moving v3 raft branches deterministically', () => {
-  const original = scene(84, 44, (x, y) => (x === 0 || x === 83 || y >= 40 ? STONE : y >= 26 ? WATER : 0));
+  const original = scene(84, 44, (x, y) => (x === 0 || x === 83 || y >= 40 ? WALL : y >= 26 ? WATER : 0));
   const e = make(original);
   let planted = 0;
   for (let dy = 0; dy < 8; dy++)
@@ -191,7 +212,7 @@ test('a v2 sleeping surface pile wakes on load, and a moving v3 raft branches de
 });
 
 test('large brushes displace only real water even deep in a 416 by 232 tank', (t) => {
-  const e = make(scene(416, 232, (x, y) => (x === 0 || x === 415 || y >= 229 ? STONE : y >= 30 ? WATER : 0)));
+  const e = make(scene(416, 232, (x, y) => (x === 0 || x === 415 || y >= 229 ? WALL : y >= 30 ? WATER : 0)));
   const before = volume(e, WATER),
     start = performance.now(),
     placed = e.paint(208, 180, 20, WILLOW);

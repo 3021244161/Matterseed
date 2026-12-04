@@ -7,8 +7,11 @@ function world(w=60,h=48){
   return new Engine({getContext:()=>ctx},{width:w,height:h,seed:421,cells:new Uint8Array(w*h),colors:new Uint32Array(w*h)});
 }
 function curtain(e,id){
-  const anchor=id===8?5:3;
+  const anchor=id===8?5:176;
   for(let y=16;y<e.height;y++)e.write(y*e.width+4,anchor);
+  // A solid comparison slab has piers beneath both ends. Loose rock cannot
+  // serve as a suspended plate. The living curtain grows from timber.
+  if(id!==8)for(let y=21;y<e.height;y++)for(const x of [5,54])e.write(y*e.width+x,anchor);
   for(let y=16;y<=20;y++)for(let x=5;x<=54;x++)e.write(y*e.width+x,id);
 }
 const water=e=>e.cells.filter(id=>id===2).length;
@@ -40,7 +43,7 @@ test('one drop crosses every row of a living crown in sequence, wets the leaves 
 
 test('a normal-size water brush falls through a leafy curtain; the same broad solid plate diverts it',()=>{
   const counts=[];
-  for(const id of [8,3]){
+  for(const id of [8,176]){
     const e=world();curtain(e,id);let deposited=0,crossed=0,overlap=false;
     for(let t=0;t<34;t++){
       if(t<16&&t%4===0)deposited+=e.paint(28,9,3,2);
@@ -55,7 +58,7 @@ test('a normal-size water brush falls through a leafy curtain; the same broad so
   assert.ok(counts[0]>30);assert.equal(counts[1],0);
 });
 
-test('smoke and steam can rise through foliage while a stone ceiling blocks the same stream',t=>{
+test('smoke and steam can rise through foliage while a supported masonry ceiling blocks the same stream',t=>{
   function trial(gas,cap,initialTemperature=20){
     const e=world();curtain(e,cap);
     if(initialTemperature!==20)for(let i=0;i<e.cells.length;i++)if(e.cells[i]===cap){
@@ -79,7 +82,7 @@ test('smoke and steam can rise through foliage while a stone ceiling blocks the 
     return {entered,exited,rows:rows.size,condensedBeforeExit};
   }
   for(const gas of [20,12]){
-    const canopy=trial(gas,8),solid=trial(gas,3);
+    const canopy=trial(gas,8),solid=trial(gas,176);
     assert.equal(canopy.rows,5,'the gas occupied every layer of the five-cell canopy');
     assert.ok(canopy.entered>0&&canopy.exited>canopy.entered);
     assert.equal(solid.entered,null);assert.equal(solid.exited,null);

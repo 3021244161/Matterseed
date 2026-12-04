@@ -30,7 +30,7 @@ test('rock walls, ceilings and two real abutments cannot hold up a thirty-cell h
   for(const id of [4,37,22]){
     for(const shape of ['ledge','ceiling','bridge']){
       const e=world();
-      for(let y=6;y<e.height;y++){e.paint(8,y,0,3);if(shape==='bridge')e.paint(39,y,0,3);}
+      for(let y=6;y<e.height;y++){e.paint(8,y,0,201);if(shape==='bridge')e.paint(39,y,0,201);}
       if(shape==='ceiling')paintLine(e,3,8,38,7);
       paintLine(e,id,9,38,8);
       run(e,90);
@@ -39,14 +39,14 @@ test('rock walls, ceilings and two real abutments cannot hold up a thirty-cell h
     }
   }
   const masonry=world();
-  for(let y=6;y<masonry.height;y++)masonry.paint(8,y,0,3);
+  for(let y=9;y<masonry.height;y++)for(const x of [9,38])masonry.paint(x,y,0,201);
   paintLine(masonry,176,9,38,8);run(masonry,90);
   assert.equal(masonry.sample(38,8),176);
 });
 test('supported earth stays on a floor; excavating an opening releases it and an old sleeping save wakes',()=>{
   const e=world(),w=e.width;
-  for(let y=17;y<e.height;y++)for(const x of [4,45])e.paint(x,y,0,3);
-  paintLine(e,3,4,45,17);paintLine(e,4,5,44,16);run(e,24);
+  for(let y=18;y<e.height;y++)for(const x of [4,45])e.paint(x,y,0,201);
+  paintLine(e,176,4,45,17);paintLine(e,4,5,44,16);run(e,24);
   assert.equal(e.sample(24,16),4);
   for(let x=19;x<=29;x++)e.paint(x,17,0,0,'erase');
   // The older solver could save every one of these unsupported soil cells asleep.
@@ -59,9 +59,10 @@ test('supported earth stays on a floor; excavating an opening releases it and an
   assert.equal(indices(recovered,4).length,40);
 });
 test('soil crosses living foliage without erasing it; a full timber or stone deck bears the same load',()=>{
-  for(const cap of [8,5,3]){
+  for(const cap of [8,5,176]){
     const e=world();
-    for(let y=15;y<e.height;y++)e.write(y*e.width+6,cap===3?3:5);
+    for(let y=15;y<e.height;y++)e.write(y*e.width+6,cap===8?5:201);
+    if(cap!==8)for(let y=16;y<e.height;y++)for(const x of [7,43])e.write(y*e.width+x,201);
     for(let x=7;x<=43;x++)e.write(15*e.width+x,cap);
     const amount=e.paint(22,5,3,4);run(e,75);
     const below=indices(e,4).filter(i=>Math.floor(i/e.width)>15);
@@ -78,7 +79,7 @@ test('soil sinks in a lake and wets into mud; loose earth, wet silt and fired br
   assert.ok([...soil,...mud].every(i=>Math.floor(i/e.width)>=22));
   for(const id of [4,22,37,66,132,153,154,155])assert.equal(e.materialProperties[id].transport,'grain');
   for(const id of [15,133])assert.equal(e.materialProperties[id].transport,'liquid');
-  for(const id of [3,134,175,176])assert.equal(e.materialProperties[id].transport,'cohesive');
+  for(const id of [175,176])assert.equal(e.materialProperties[id].transport,'cohesive');
 });
 test('walls are the only ungrounded fixed material; native earth and newly attached dirt both lose an unsupported lip',()=>{
   const w=40,h=28,scene={width:w,height:h,seed:11,cells:new Uint8Array(w*h),colors:new Uint32Array(w*h)};
@@ -109,7 +110,7 @@ test('a soil column weighs down floating timber and breaks through a single floa
   assert.equal(indices(e,37).length,deposited);
 
   const c=world(25,32);
-  for(let y=0;y<c.height;y++)for(const x of [11,13])c.paint(x,y,0,3);
+  for(let y=0;y<c.height;y++)for(const x of [11,13])c.paint(x,y,0,201);
   for(let y=16;y<c.height;y++)c.paint(12,y,0,2);
   c.paint(12,14,0,113);run(c,25);
   assert.equal(c.plantKind.filter(v=>v===113).length,1);

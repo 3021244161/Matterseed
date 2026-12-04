@@ -88,7 +88,7 @@
           if(this.motion[id]===LIQUID){q[tail++]=j;continue;}
           // A floating mat is porous. Pressure may shift its light grains
           // locally into an actual adjacent vacancy, never through bedrock.
-          if(this.motion[id]===1&&material.density<e.materialProperties[e.cells[start]].density){q[tail++]=j;continue;}
+          if(this.motion[id]===1&&!this.compressed?.has(j)&&material.density<e.materialProperties[e.cells[start]].density){q[tail++]=j;continue;}
           if(id!==0)continue;
           // An empty cell about to be occupied by another part of this hull
           // cannot receive water. It is not an exterior pressure outlet.
@@ -107,7 +107,8 @@
       for(let i=goal;i>=0;i=via[i])path.push(i);
       return path; // free slot towards the leading liquid face, in swap order
     }
-    prepare(carried,body,dir){
+    prepare(carried,body,dir,compressed=null){
+      this.compressed=compressed;
       const e=this.e,w=e.width,delta=dir*w;
       if(!this.hull)this.allocate();
       if(++this.pass>=0xffffffff){

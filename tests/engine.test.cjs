@@ -50,13 +50,13 @@ test('each paintable material has an ID, properties and at least one described u
 
 test('powder falls, slides to the floor, and keeps its individual color', () => {
   const sim = world();
-  for (let x = 0; x < sim.width; x++) sim.paint(x, 12, 0, 3);
-  for (let y = 13; y < sim.height; y++) for (const x of [0, sim.width-1]) sim.paint(x,y,0,3);
+  for (let x = 0; x < sim.width; x++) sim.paint(x, 12, 0, 201);
+  for (let y = 13; y < sim.height; y++) for (const x of [0, sim.width-1]) sim.paint(x,y,0,201);
   sim.paint(12, 1, 0, 1);
   const color = sim.colors[sim.width + 12];
   advance(sim, 30);
   assert.equal(sim.sample(12, 11), 1);
-  assert.equal(sim.sample(12, 12), 3);
+  assert.equal(sim.sample(12, 12), 201);
   assert.equal(sim.colors[11 * sim.width + 12], color);
   sim.paint(12, 12, 0, 0, 'erase');
   advance(sim, 15);
@@ -82,7 +82,17 @@ test('identical seeds reproduce scene pixels; the valley retains its bedrock as 
   assert.deepEqual(sim.colors.slice(-sim.width),scene.colors.slice(-sim.width));
   let unchanged=0;
   for(let i=0;i<sim.cells.length;i++)if(scene.cells[i] && scene.cells[i]===sim.cells[i]&&scene.colors[i]===sim.colors[i])unchanged++;
-  assert.ok(unchanged > scene.cells.filter(Boolean).length * .98);
+  // Unsupported native scree is meant to settle; check the distinct mine
+  // openings as well as the bulk of the editable landscape.
+  assert.ok(unchanged > scene.cells.filter(Boolean).length * .88);
+  for(const [left,right,roof,floor] of [[18,105,169,205],[313,371,178,210]]){
+    let initialOpening=0,stillOpen=0;
+    for(let y=roof;y<=floor;y++)for(let x=left;x<=right;x++){
+      const i=y*sim.width+x;
+      if(!scene.cells[i]){initialOpening++;if(!sim.cells[i])stillOpen++;}
+    }
+    assert.ok(initialOpening>500 && stillOpen>=initialOpening*.45);
+  }
   const rock = sim.cells.indexOf(3), y = Math.floor(rock / sim.width);
   assert.notEqual(rock, -1);
   sim.paint(rock % sim.width, y, 0, 0, 'erase');
@@ -105,16 +115,16 @@ test('painting clips to boundaries, honors resource quota, and only charges chan
 test('connected water columns equalize through a buried U-pipe and preserve their volume', () => {
   const sim = world(20, 20);
   for (let y = 2; y <= 15; y++) {
-    sim.paint(4, y, 0, 3);
-    sim.paint(12, y, 0, 3);
-    if (y < 14) { sim.paint(6, y, 0, 3); sim.paint(10, y, 0, 3); }
+    sim.paint(4, y, 0, 201);
+    sim.paint(12, y, 0, 201);
+    if (y < 14) { sim.paint(6, y, 0, 201); sim.paint(10, y, 0, 201); }
   }
   for (let x = 4; x <= 12; x++) {
-    sim.paint(x, 15, 0, 3);
-    if (x >= 6 && x <= 10) sim.paint(x, 13, 0, 3);
+    sim.paint(x, 15, 0, 201);
+    if (x >= 6 && x <= 10) sim.paint(x, 13, 0, 201);
   }
-  for(let y=16;y<sim.height;y++)sim.paint(4,y,0,3);
-  for(let x=4;x<=12;x++)sim.paint(x,1,0,3);
+  for(let y=16;y<sim.height;y++)sim.paint(4,y,0,201);
+  for(let x=4;x<=12;x++)sim.paint(x,1,0,201);
   for (let x = 5; x <= 11; x++) sim.paint(x, 14, 0, 2);
   for (let y = 6; y < 14; y++) sim.paint(5, y, 0, 2);
   advance(sim, 50);
@@ -127,9 +137,9 @@ test('connected water columns equalize through a buried U-pipe and preserve thei
 
 test('water sinks below oil and rising gas cannot cross a solid ceiling', () => {
   const sim = world(11, 12);
-  for (let y = 0; y < 12; y++) for (const x of [4, 6]) sim.paint(x, y, 0, 3);
-  sim.paint(5, 11, 0, 3);
-  sim.paint(5, 3, 0, 3);
+  for (let y = 0; y < 12; y++) for (const x of [4, 6]) sim.paint(x, y, 0, 201);
+  sim.paint(5, 11, 0, 201);
+  sim.paint(5, 3, 0, 201);
   sim.paint(5, 10, 0, 11);
   sim.paint(5, 8, 0, 2);
   sim.paint(5, 7, 0, 20);
@@ -240,32 +250,15 @@ test('floating-island waterfall circulates real lake water and resumes a determi
   assert.equal(sim.sample(outlet.x, outlet.y), 2);
   assert.equal(water(sim.cells), available);
   sim.restore(source);
-  sim.paint(outlet.x+1,outlet.y,0,0,'erase');
-  sim.paint(outlet.x+1,outlet.y,0,3);
-  sim.paint(outlet.x, outlet.y, 0, 0, 'erase');
-  sim.paint(outlet.x, outlet.y, 0, 3);
-  advance(sim, 3);
-  assert.equal(sim.sample(outlet.x, outlet.y), 3);
-  sim.paint(anchor.x, anchor.y, 0, 0, 'erase');
-  sim.paint(outlet.x, outlet.y, 0, 0, 'erase');
-  // Isolate the outlet from natural lateral water; severing the anchor prevents a refill.
-  sim.paint(outlet.x - 1, outlet.y, 0, 0, 'erase');
-  sim.paint(outlet.x - 1, outlet.y, 0, 3);
-  sim.paint(outlet.x + 1, outlet.y, 0, 0, 'erase');
-  sim.paint(outlet.x + 1, outlet.y, 0, 3);
-  sim.paint(outlet.x, outlet.y - 1, 0, 0, 'erase');
-  sim.paint(outlet.x, outlet.y - 1, 0, 3);
-  // Fasten this observation hood to a pier inside the island. An unsupported
-  // roof pixel would itself fall into the opened outlet on the next tick.
-  for(let x=outlet.x-1;x<=anchor.x+5;x++){
-    sim.paint(x,outlet.y-1,0,0,'erase');sim.paint(x,outlet.y-1,0,3);
+  sim.paint(outlet.x,outlet.y,0,0,'erase');sim.paint(outlet.x,outlet.y,0,201);
+  advance(sim,3);assert.equal(sim.sample(outlet.x,outlet.y),201);
+  sim.paint(anchor.x,anchor.y,0,0,'erase');
+  sim.paint(outlet.x,outlet.y,0,0,'erase');
+  // A fixed sampling hood keeps unrelated lateral runoff out of the test
+  // while leaving the missing spring aperture and its outlet unobstructed.
+  for(const [dx,dy] of [[-1,0],[1,0],[0,-1]]){
+    sim.paint(outlet.x+dx,outlet.y+dy,0,0,'erase');sim.paint(outlet.x+dx,outlet.y+dy,0,201);
   }
-  for(let y=outlet.y;y<=outlet.y+8;y++){
-    sim.paint(anchor.x+5,y,0,0,'erase');sim.paint(anchor.x+5,y,0,3);
-  }
-  // The surrounding hillside includes granular soil. Fix the remote end of
-  // the sampling hood to an explicit wall, independently of that loose bed.
-  sim.paint(anchor.x+5,outlet.y+8,0,0,'erase');sim.paint(anchor.x+5,outlet.y+8,0,201);
   sim.step();
   assert.equal(sim.sample(outlet.x, outlet.y), 0);
 });

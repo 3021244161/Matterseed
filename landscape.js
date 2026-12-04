@@ -365,6 +365,20 @@
         }
         if(bottom>=top && hash(x,0,92)>.79) fg.dot(x,bottom+1,'71646e',3);
       }
+      // The old mine is carried by visible masonry frames, not by loose
+      // surface stones glued to the cave roof.
+      const piers=[x0-1,Math.round(x0+(x1-x0)*.30),Math.round(x0+(x1-x0)*.74),x1+1];
+      for(let bay=0;bay<piers.length-1;bay++){
+        const left=piers[bay],right=piers[bay+1];
+        let lintel=H;
+        for(let x=left;x<=right;x++)lintel=Math.min(lintel,Math.round(profile(x-x0,ceiling)+noise(x-x0,4,200)*2)-2);
+        for(let x=left;x<=right;x++)for(let y=lintel;y<=lintel+1;y++)
+          fg.dot(x,y,(x+bay)%7===0?'504956':(y===lintel?'827982':'645d69'),178);
+        for(const x of [left,right]){
+          for(let y=lintel+1;y<H;y++)for(let dx=0;dx<2;dx++)
+            fg.dot(x+dx,y,y%5===0?'554e5a':dx?'696371':'827b83',178);
+        }
+      }
     }
     grotto(18,105,[[0,197],[7,195],[15,183],[23,184],[29,179],[34,179],[36,174],[48,176],[54,174],[62,179],[69,179],[75,187],[82,188],[87,194]],[[0,198],[7,200],[14,203],[26,200],[40,201],[57,202],[68,198],[78,197],[87,194]],65);
     grotto(313,371,[[0,205],[9,199],[15,190],[22,190],[29,183],[38,183],[45,190],[49,191],[56,198],[58,201]],[[0,205],[9,208],[20,207],[33,206],[46,203],[53,205],[58,201]],345);
@@ -542,10 +556,12 @@
     function island(cx,base,width,depth,n){
       cx+=shift(n,6);base+=shift(n+31,6);
       const left=cx-width/2,topAt=x=>Math.round(base+noise(x,8,n)*1.6+noise(x,3,n+37)*.8+noise(x,21,n)*2.2+(x-cx)/width*(n===181?-5:5));
-      supportPoints.push({x:cx,y:topAt(cx)+Math.max(1,Math.floor(depth/2))});
+      const bearing={x:cx,y:topAt(cx)+Math.max(1,Math.floor(depth/2)),deck:topAt(cx)+4,width};
+      supportPoints.push(bearing);
       const section=n===87?[[0,.07],[.1,.31],[.17,.26],[.28,.67],[.34,.54],[.41,.65],[.47,.64],[.54,.91],[.60,1],[.69,.58],[.74,.55],[.85,.27],[.9,.32],[1,.05]]:[[0,.07],[.065,.21],[.15,.23],[.21,.57],[.27,.52],[.33,.71],[.38,.68],[.45,.95],[.5,1],[.56,.78],[.62,.74],[.71,.46],[.77,.58],[.82,.34],[.90,.28],[1,.035]];
       for(let x=Math.round(left);x<=left+width;x++){
         const u=clamp01((x-left)/width),top=topAt(x),d=Math.max(1,Math.round(depth*profile(u,section)+noise(x,4,n+12)*2));
+        if(x===Math.round(cx))bearing.foot=top+d-2;
         terrain(x,top,top+d,d+1,true);grass(x,top,rng());
         if(d>6&&hash(x,n,912)>.84){
           const len=2+Math.round(hash(x,n,64)*8);
@@ -633,6 +649,9 @@
     }
     const anchor={x:east.left+1,y:wy,color:color('a2a994')};
     fg.dot(anchor.x+1,anchor.y,'c0ba9f',28);fg.dot(anchor.x,anchor.y+1,'838c83',28);
+    // A visibly fixed three-pixel socket carries the real, removable loose
+    // limestone spring stone. The limestone itself still obeys gravity.
+    for(let dx=-1;dx<=1;dx++)fg.dot(anchor.x+dx,anchor.y+1,dx?'9883a9':'c7add5',201);
     fg.dot(anchor.x,anchor.y,anchor.color,28);
     return {anchor,outlet:{x:wx,y:wy},intake:{x:wx-3,y:waterline+1},fall};
   }
@@ -681,19 +700,44 @@
     // Build visible wall masonry in the canonical grid, then sample it exactly
     // like the terrain. The native coordinates are also used to migrate old,
     // untouched island cores. Repainted soil can never become fixed on restore.
-    const masonry=new Map();
-    for(const p of supportPoints){
+    const masonry=new Map(),legacyMasonry=new Map(),shelves=new Set();
+    function findSocket(px,py){
       let hit=-1,score=Infinity;
-      const px=Math.round(p.x),py=Math.round(p.y);
-      for(let y=Math.max(0,py-5);y<=Math.min(H-1,py+5);y++){
-        for(let x=Math.max(0,px-5);x<=Math.min(W-1,px+5);x++){
-          const i=y*W+x,id=sourceCells[i];
-          if(id!==3 && id!==4 && id!==8)continue;
-          const rank=(x-px)**2+(y-py)**2+(id===8?100:0)+((x%2||y%2)?250:0);
-          if(rank<score){hit=i;score=rank;}
+      for(let y=Math.max(0,py-5);y<=Math.min(H-1,py+5);y++)for(let x=Math.max(0,px-5);x<=Math.min(W-1,px+5);x++){
+        const i=y*W+x,id=sourceCells[i];if(id!==3&&id!==4&&id!==8)continue;
+        const rank=(x-px)**2+(y-py)**2+(id===8?100:0)+((x%2||y%2)?250:0);
+        if(rank<score){hit=i;score=rank;}
+      }
+      return hit;
+    }
+    function addMasonry(map,hit,legacyCore){
+      if(hit<0)return;
+      for(let dy=0;dy<2;dy++)for(let dx=-2;dx<=2;dx++){
+        const i=hit+dy*W+dx;if(![3,4,8].includes(sourceCells[i]))continue;
+        map.set(i,{oldId:sourceCells[i],oldColor:sourceColors[i],legacyCore,
+          color:color((dx+2+dy*2)%4===0?'705e81':dy?'9883a9':'c7add5'),core:hit});
+      }
+    }
+    for(const p of supportPoints){
+      const px=Math.round(p.x),hit=findSocket(px,Math.round(p.foot??p.y));
+      if(hit<0)continue;
+      const postX=hit%W,postY=Math.floor(hit/W),deck=Math.min(postY-1,Math.round(p.deck));
+      if(p.width>=22&&deck>=0){
+        const nativeGround=i=>[3,4,8].includes(sourceCells[i]);
+        for(let y=deck;y<postY;y++)for(let dx=-2;dx<=2;dx++){
+          const i=y*W+postX+dx;if(nativeGround(i))shelves.add(i);
+        }
+        const levels=new Set([deck,postY-1]);
+        for(let y=deck+7;y<postY-2;y+=7)levels.add(y);
+        for(const y of levels){
+          let span=0;
+          for(let dx=1;dx<=p.width*.43;dx++){
+            if(!nativeGround(y*W+postX-dx)||!nativeGround(y*W+postX+dx))break;
+            span=dx;
+          }
+          for(let dx=-span;dx<=span;dx++)shelves.add(y*W+postX+dx);
         }
       }
-      if(hit<0)continue;
       const lx=Math.min(width-1,Math.round(p.x*width/W)),ly=Math.min(height-1,Math.round(p.y*height/H));
       let previous=-1,previousScore=Infinity;
       for(let yy=Math.max(0,ly-Math.ceil(5*height/H));yy<=Math.min(height-1,ly+Math.ceil(5*height/H));yy++){
@@ -705,19 +749,22 @@
         }
       }
       const legacyCore={index:previous,id:cells[previous],color:colors[previous]};
-      for(let dy=0;dy<2;dy++)for(let dx=-2;dx<=2;dx++){
-        const i=hit+dy*W+dx;
-        if(![3,4,8].includes(sourceCells[i]))continue;
-        masonry.set(i,{oldId:sourceCells[i],oldColor:sourceColors[i],legacyCore,
-          color:color((dx+2+dy*2)%4===0?'705e81':dy?'9883a9':'c7add5'),core:hit});
-      }
+      addMasonry(masonry,hit,legacyCore);
+      // Historical imports must locate the previously authored socket and
+      // protect any player edit there, independently of the newer footings.
+      addMasonry(legacyMasonry,findSocket(px,Math.round(p.y)),legacyCore);
     }
     const legacyWallSites=[],marks=new Map();
     for(let i=0;i<cells.length && masonry.size;i++){
       const x=i%width,y=Math.floor(i/width),from=Math.floor(y*H/height)*W+Math.floor(x*W/width);
       const wall=masonry.get(from);
+      if(!wall&&shelves.has(from)){
+        cells[i]=178;
+        colors[i]=mix(colors[i],(from%W+2*(Math.floor(from/W)%3))%7===0?'514954':'9c9294',.48);
+      }
+      const legacy=legacyMasonry.get(from);
+      if(legacy)legacyWallSites.push({index:i,oldId:legacy.oldId,oldColor:legacy.oldColor,color:legacy.color,core:legacy.legacyCore});
       if(!wall)continue;
-      legacyWallSites.push({index:i,oldId:wall.oldId,oldColor:wall.oldColor,color:wall.color,core:wall.legacyCore});
       cells[i]=201;colors[i]=wall.color;
       if(!marks.has(wall.core)||from===wall.core)marks.set(wall.core,{index:i,id:201,color:wall.color});
     }

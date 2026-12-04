@@ -96,18 +96,22 @@ test('repeated ice strokes on a long stem cannot lift reservoir water into a dry
   assert.equal(e.colors.filter(c=>c===shade).length,original);
 });
 
-test('an oil-stained submerged piece of litter receives its own lateral clearance when the hull advances',()=>{
-  const e=basin(),x=42,y=32,i=y*W+x;
-  e.write(i,8);e.write(i,2);e.foliage.wither(i);
-  const residue=e.foliage.at(i);residue.oilResidue=82;
-  for(let j=1;j<=3;j++)e.write(i-j*W,24);
-  const water=count(e,2);
-  e.tick++;e.support.step();
-  assert.equal(e.cells[i],24);
-  assert.equal(count(e,2),water);
-  const displaced=[...e.foliage.layers].filter(([,leaf])=>leaf===residue);
-  assert.equal(displaced.length,1);
-  const j=displaced[0][0];
-  assert.equal(Math.abs(j%W-x)+Math.abs(Math.floor(j/W)-y),1);
-  assert.equal(displaced[0][1].oilResidue,82);
+test('both falling raw metal and a moving brick hull conserve a submerged piece of stained litter',()=>{
+  for(const material of [24,176]){
+    const e=basin(),x=42,y=32,i=y*W+x;
+    e.write(i,8);e.write(i,2);e.foliage.wither(i);
+    const residue=e.foliage.at(i);residue.oilResidue=82;
+    for(let j=1;j<=3;j++)e.write(i-j*W,material);
+    const water=count(e,2);
+    e.step();
+    assert.equal(e.cells[i],material);assert.equal(count(e,material),3);
+    assert.equal(count(e,2),water);
+    const displaced=[...e.foliage.layers].filter(([,leaf])=>leaf===residue);
+    assert.equal(displaced.length,1);
+    const j=displaced[0][0];
+    // Loose metal passes the cell and retains its independent plant layer.
+    // The coherent brick hull needs a distinct, local clearance for that layer.
+    assert.equal(Math.abs(j%W-x)+Math.abs(Math.floor(j/W)-y),material===24?0:1);
+    assert.equal(displaced[0][1].oilResidue,82);
+  }
 });

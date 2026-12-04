@@ -32,7 +32,7 @@ const wood = 5,
   rotten = 128,
   loam = 37,
   flower = 38,
-  stone = 3;
+  stone = 3, masonry = 176;
 const x = 14,
   y = 17,
   w = 30,
@@ -51,7 +51,7 @@ function garden({ bed = loam, water = false, dark = false, brush = flower, steps
   for (let yy = 0; yy < h; yy++)
     for (let xx = 0; xx < w; xx++) {
       if (yy >= y + 1 || ((xx === 4 || xx === 25) && yy >= 4) || (dark && yy === 4 && xx >= 4 && xx <= 25))
-        cells[yy * w + xx] = stone;
+        cells[yy * w + xx] = masonry;
     }
   cells[(y + 1) * w + x] = bed;
   if (water) cells[(y + 1) * w + x - 1] = 2;
@@ -70,7 +70,7 @@ function garden({ bed = loam, water = false, dark = false, brush = flower, steps
   return e;
 }
 function roof(e, closed) {
-  for (let xx = 5; xx < 25; xx++) e.paint(xx, 4, 0, closed ? stone : 0, closed ? 'brush' : 'erase');
+  for (let xx = 5; xx < 25; xx++) e.paint(xx, 4, 0, closed ? masonry : 0, closed ? 'brush' : 'erase');
 }
 function replaceBed(e, id) {
   e.paint(x, y + 1, 0, 0, 'erase');

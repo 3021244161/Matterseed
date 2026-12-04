@@ -27,7 +27,7 @@ require('../engine.js');
 const { Engine } = window.MatterSim,
   OIL = 11,
   WATER = 2,
-  STONE = 3,
+  MASONRY = 176,
   WOOD = 5,
   LEAF = 8,
   FLOWER = 38,
@@ -56,8 +56,8 @@ function garden() {
     w = 29,
     h = 23;
   const e = world(w, h, (xx, yy) => {
-    if (yy >= y + 2 || ((xx === 3 || xx === 25) && yy >= 6)) return STONE;
-    if (yy === y + 1) return xx === x - 1 ? WATER : xx >= x && xx <= x + 3 ? LOAM : STONE;
+    if (yy >= y + 2 || ((xx === 3 || xx === 25) && yy >= 6)) return MASONRY;
+    if (yy === y + 1) return xx === x - 1 ? WATER : xx >= x && xx <= x + 3 ? LOAM : MASONRY;
     return 0;
   });
   e.paint(x, y, 0, FLOWER);
@@ -142,7 +142,7 @@ test('a normal-gravity repeated spill harms a mature irrigated flower and its ac
 });
 test('an enclosed oil source soaks porous dirt but cannot cross the glass divider into the clean compartment', () => {
   const e = world(22, 12, (x, y) =>
-    x === 10 ? 19 : y >= 9 ? STONE : y >= 6 ? LOAM : y === 5 ? (x < 10 ? OIL : WATER) : 0,
+    x === 10 ? 19 : y >= 9 ? MASONRY : y >= 6 ? LOAM : y === 5 ? (x < 10 ? OIL : WATER) : 0,
   );
   const initial = total(e);
   assert.equal(initial, 1000);
@@ -163,7 +163,7 @@ test('an enclosed oil source soaks porous dirt but cannot cross the glass divide
 });
 test('pouring fresh water into a bulk oil pool moves some contamination into the water without erasing the remaining oil', () => {
   const e = world(42, 32, (x, y) =>
-    x === 0 || x === 41 || y >= 29 ? STONE : y >= 24 ? WATER : y >= 20 ? OIL : 0,
+    x === 0 || x === 41 || y >= 29 ? MASONRY : y >= 24 ? WATER : y >= 20 ? OIL : 0,
   );
   const supplied = total(e);
   for (let k = 0; k < 8; k++) {
@@ -182,7 +182,7 @@ test('pouring fresh water into a bulk oil pool moves some contamination into the
 });
 
 test('a washed water parcel carries its dose when it moves, freezes and thaws', () => {
-  const e = world(18, 14, (x, y) => (y > 10 ? STONE : 0));
+  const e = world(18, 14, (x, y) => (y > 10 ? MASONRY : 0));
   e.rules.gravity = 0;
   const i = 7 * e.width + 9;
   e.write(i, OIL);
@@ -201,7 +201,7 @@ test('a washed water parcel carries its dose when it moves, freezes and thaws', 
   assert.equal(total(e) + e.oilWeathered, 100);
 });
 test('buried residue is retained; exposing it to temperate air accounts for slow weathering unit by unit', () => {
-  const e = world(9, 9, () => STONE);
+  const e = world(9, 9, () => MASONRY);
   e.rules.gravity = 0;
   const i = 4 * e.width + 4,
     source = i + 1;
@@ -212,7 +212,7 @@ test('buried residue is retained; exposing it to temperate air accounts for slow
     removed = e.oilResidue[source];
   assert.ok(stained >= 10 && removed > 0);
   e.write(source, 0);
-  e.write(source, STONE);
+  e.write(source, MASONRY);
   run(e, 500);
   assert.equal(e.oilResidue[i], stained);
   assert.equal(e.oilWeathered, 0);
@@ -222,7 +222,7 @@ test('buried residue is retained; exposing it to temperate air accounts for slow
   assert.equal(e.oilResidue[i] + removed + e.oilWeathered, 100);
 });
 test('soil-water absorption combines the bound oil in the real mud product, and a branch resumes the same spatial transfers', () => {
-  const e = world(24, 18, (x, y) => (y > 15 ? STONE : 0));
+  const e = world(24, 18, (x, y) => (y > 15 ? MASONRY : 0));
   e.rules.gravity = 0;
   const i = 9 * e.width + 9;
   e.write(i, OIL);

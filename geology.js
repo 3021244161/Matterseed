@@ -64,6 +64,8 @@
     }
     changed(i, old, id, origin, previousAge) {
       const e = this.e;
+      // A wood ember keeps its terrestrial origin until it is extinguished.
+      if (id === 21 && old === 5) e.organicOrigin[i] = LAND;
       // Mark decay products when the previous material identifies the parent.
       // A newly painted mineral silt has no marine ancestry.
       if (dead.has(id) && old !== id) e.organicOrigin[i] = origin || originOf(old);

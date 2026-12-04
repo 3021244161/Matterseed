@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import unittest
 
+import test_browser as harness
 import test_world_behavior as gameplay
 
 
@@ -73,10 +74,15 @@ class IceColorAcceptance(unittest.TestCase):
         self.pg.select_option("#field-mode","light");self.assertEqual(self.colors(pigments),visible)
         self.pg.select_option("#field-mode","both");self.assertEqual(self.colors(pigments),cold)
         saved=self.p.actual_seed()
-        self.assertEqual(saved["engine"],old["engine"])
+        expected=dict(old["engine"])
+        if harness.game_version(self.pg)>=(1,3,3):
+            # The fixture contains no raw minerals, so the version marker is the
+            # only permitted migration. Its data bytes, fields and RNG stay exact.
+            expected["rockMotion"]=1
+        self.assertEqual(saved["engine"],expected)
         self.p.restore_player_seed(saved);self.pg.select_option("#field-mode","material")
         self.assertEqual(self.colors(pigments),visible)
-        self.assertEqual(self.p.actual_seed()["engine"],old["engine"])
+        self.assertEqual(self.p.actual_seed()["engine"],expected)
 
     def test_brush_icon_cursor_and_frost_biome_use_the_pale_ice_color(self):
         self.ui.new(name="冰笔刷")
@@ -98,4 +104,20 @@ class IceColorAcceptance(unittest.TestCase):
         authored=self.p.actual_seed();pigments=saved_pixels(authored["engine"],10)
         self.assertGreater(len(pigments),100)
         indices=list(pigments)[::5]
-        self.assertEqual(self.colors(indices),[lifted(pigments[i]) for i in indices])
+        # Wildlife can be in front of a few native ice pixels when the player
+        # pauses. Compare the material layer and the composed game view separately.
+        layers=self.pg.evaluate("""([seed,indices])=>{
+          const canvas=document.createElement('canvas');
+          const engine=new MatterSim.Engine(canvas,MatterLandscape.generate(seed.biome,416,232,seed.seed));
+          engine.restore(seed.engine);
+          const ctx=canvas.getContext('2d');
+          const read=()=>{
+            const p=ctx.getImageData(0,0,416,232).data;
+            return indices.map(i=>[p[i*4],p[i*4+1],p[i*4+2]]);
+          };
+          const matter=read(),life=new MatterSystems.Session(engine,seed.mode,seed.seed,{initialize:false});
+          life.restore(seed.systems);life.draw(ctx);
+          return {matter,scene:read()};
+        }""",[authored,indices])
+        self.assertEqual([tuple(rgb) for rgb in layers["matter"]],[lifted(pigments[i]) for i in indices])
+        self.assertEqual(self.colors(indices),[tuple(rgb) for rgb in layers["scene"]])

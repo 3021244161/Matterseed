@@ -74,9 +74,9 @@ test('at normal gravity a local spark traverses both a settled oil trough and a 
   for(const fuel of [11,5]){
     const {e}=world(100,42);
     e.rules.gravity=1;
-    for(let x=5;x<=94;x++)e.paint(x,32,0,3);
-    for(let y=33;y<e.height;y++)for(const x of [5,94])e.paint(x,y,0,3);
-    for(let y=18;y<32;y++){e.paint(5,y,0,3);e.paint(94,y,0,3);}
+    for(let x=5;x<=94;x++)e.paint(x,32,0,176);
+    for(let y=33;y<e.height;y++)for(const x of [5,94])e.paint(x,y,0,176);
+    for(let y=18;y<32;y++){e.paint(5,y,0,176);e.paint(94,y,0,176);}
     for(let x=6;x<=93;x+=2)e.paint(x,28,3,fuel);
     run(e,180);
     const positions=[9,23,43,66,84];
@@ -289,8 +289,8 @@ test('changing the world climate gradually boils exposed water, freezes another 
 test('a supported open basin at normal gravity eventually boils or freezes its entire measured water load',()=>{
   for(const [ambient,final] of [[120,12],[-30,10],[45,2]]){
     const {e}=world(26,18);e.rules.gravity=1;
-    for(let x=0;x<e.width;x++)e.paint(x,e.height-1,0,3);
-    for(let y=0;y<e.height;y++)for(const x of [1,24])e.paint(x,y,0,3);
+    for(let x=0;x<e.width;x++)e.paint(x,e.height-1,0,176);
+    for(let y=0;y<e.height;y++)for(const x of [1,24])e.paint(x,y,0,176);
     for(let x=2;x<24;x++)e.paint(x,e.height-2,0,2);
     e.rules.ambientTemperature=ambient;
     run(e,10);

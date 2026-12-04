@@ -23,9 +23,9 @@ function world(w=52,h=40,scene){
 function run(e,n){for(let i=0;i<n;i++)e.step();}
 const count=(e,id)=>e.cells.reduce((s,c)=>s+(c===id),0);
 function fillBath(e,left=2,right=e.width-3,line=22){
-  for(let y=0;y<e.height;y++)for(const x of [left,right])e.paint(x,y,0,3);
+  for(let y=0;y<e.height;y++)for(const x of [left,right])e.paint(x,y,0,201);
   for(let x=left+1;x<right;x++){
-    e.paint(x,e.height-1,0,3);
+    e.paint(x,e.height-1,0,201);
     for(let y=line;y<e.height-1;y++)e.paint(x,y,0,2);
   }
   run(e,12);
@@ -46,36 +46,33 @@ test('unsupported stone, soil, ice and metal leave their painted position when g
     run(e,20);assert.equal(e.sample(20,6),id);
     e.rules.gravity=1;run(e,45);
     assert.equal(e.sample(20,6),0);
-    if(id===4){
+    if(id!==10){
       assert.equal(bounds(e,id).bottom,e.height-1);
-      assert.ok(bounds(e,id).top>e.height-7,'loose earth spreads on impact');
+      assert.ok(bounds(e,id).top>e.height-7,'loose grains spread on impact');
     }else assert.deepEqual(bounds(e,id),{top:e.height-7,bottom:e.height-1});
     assert.equal(count(e,id),n);
   }
 });
 
-test('a mixed-material cantilever transmits its load to a grounded pier, then drops after a cut',()=>{
+test('a manufactured bridge spans two real piers and loses its overhang after one is removed',()=>{
   const e=world();
-  for(let y=11;y<e.height;y++)e.paint(9,y,0,3);
-  for(let x=10;x<=28;x++)e.paint(x,11,0,24);
-  run(e,24);
-  assert.equal(e.sample(28,11),24);
-  for(let y=12;y<=19;y++)e.paint(9,y,0,0,'erase');
-  run(e,24);
-  assert.equal(e.sample(28,11),0);
-  for(let x=10;x<=28;x++)assert.equal(e.sample(x,19),24);
-  assert.equal(count(e,24),19);
+  for(let y=12;y<e.height;y++)for(const x of [9,28])e.paint(x,y,0,201);
+  for(let x=9;x<=28;x++)e.paint(x,11,0,176);
+  run(e,24);assert.equal(e.sample(19,11),176);
+  for(let y=12;y<e.height;y++)e.paint(9,y,0,0,'erase');
+  run(e,48);assert.equal(e.sample(19,11),0);
+  assert.equal(e.sample(28,11),176);assert.equal(count(e,176),20);
 });
 
-test('dropping a stone block displaces real water without losing volume or splitting the block',()=>{
+test('dropping a formed ceramic block displaces real water without losing volume or splitting the block',()=>{
   const e=world();fillBath(e);
   const water=count(e,2);
-  e.paint(22,6,3,3);
+  e.paint(22,6,3,50);
   run(e,85);
   assert.equal(count(e,2),water);
   assert.equal(e.sample(22,6),0);
   for(let dy=-3;dy<=3;dy++)for(let dx=-3;dx<=3;dx++)
-    if(dx*dx+dy*dy<=9)assert.equal(e.sample(22+dx,e.height-5+dy),3);
+    if(dx*dx+dy*dy<=9)assert.equal(e.sample(22+dx,e.height-5+dy),50);
 });
 
 test('ice falls to a partial draft from above and rises from below without sticking to a stone wall',()=>{
@@ -116,7 +113,7 @@ test('a heavy block breaks through a mat of buoyant willow propagules and leaves
 
 test('every displaced cell keeps its original color, thermal state and simulation fields',()=>{
   const e=world(12,12),tail=4*e.width+5,front=tail+e.width,liquid=front+e.width;
-  e.write(tail,24,0xff483d32);e.write(front,24,0xff62574c);e.write(liquid,2,0xffe0ac86);
+  e.write(tail,176,0xff483d32);e.write(front,176,0xff62574c);e.write(liquid,2,0xffe0ac86);
   const fields=['cells','colors','temperature','moisture','burning','charge','corrosion','growthAge','plantKind','life','created'];
   for(const [k,i] of [tail,front,liquid].entries()){
     e.temperature[i]=20+k*55;e.moisture[i]=35+k*10;e.life[i]=k+1;
@@ -133,29 +130,28 @@ test('every displaced cell keeps its original color, thermal state and simulatio
 test('a propagule under a tall slab moves locally under compression, without passing through the slab',()=>{
   const e=world(40,35);fillBath(e,2,37,20);
   e.write(19*e.width+19,7);e.plantKind[19*e.width+19]=113;
-  for(let x=16;x<=22;x++)for(let y=6;y<=18;y++)e.paint(x,y,0,3);
+  for(let x=16;x<=22;x++)for(let y=6;y<=18;y++)e.paint(x,y,0,50);
   const water=count(e,2);
   e.step();
   const at=e.plantKind.indexOf(113), x=at%e.width, y=Math.floor(at/e.width);
   assert.ok(at>=0 && Math.abs(x-19)<=1 && Math.abs(y-19)<=1,JSON.stringify({x,y}));
-  assert.equal(e.sample(19,19),3);
+  assert.equal(e.sample(19,19),50);
   assert.equal(count(e,2),water);
 });
 
-test('only a real wall holds a suspended structure, and removing it releases neighbouring masonry',()=>{
+test('an independent wall stays fixed, but colouring the same location as a wall never suspends an ordinary stone',()=>{
   const w=28,h=20,scene={width:w,height:h,seed:3,cells:new Uint8Array(w*h),colors:new Uint32Array(w*h)};
-  for(const [x,y] of [[5,3],[6,3],[7,3],[20,4]]){scene.cells[y*w+x]=3;scene.colors[y*w+x]=0xffa38a71;}
-  scene.cells[3*w+5]=201;
-  scene.supportAnchors=[{index:4*w+20,id:3,color:0xffa38a71}]; // Legacy coordinate has no mechanical effect.
+  for(const x of [4,5,6]){scene.cells[4*w+x]=201;scene.colors[4*w+x]=0xffa38a71;}
+  scene.cells[3*w+5]=176;scene.colors[3*w+5]=0xffa38a71;
+  scene.cells[4*w+20]=3;scene.colors[4*w+20]=0xffa38a71;
+  scene.supportAnchors=[{index:4*w+20,id:3,color:0xffa38a71}];
   const e=world(w,h,scene);run(e,25);
-  assert.equal(e.sample(7,3),3);
-  assert.equal(e.sample(20,h-1),3); // This ungrounded seed cell also had created=0.
-  e.paint(5,3,0,0,'erase');
-  e.write(3*w+5,3,0xffa38a71); // A rock of the same color is still an ordinary rock.
-  run(e,5);
-  assert.equal(e.sample(7,3),0);
+  assert.equal(e.sample(5,3),176);assert.equal(e.sample(20,h-1),3);
+  for(const x of [4,5,6])e.paint(x,4,0,0,'erase');
+  e.write(4*w+5,3,0xffa38a71);
+  run(e,5);assert.equal(e.sample(5,3),0);
   const copy=world(w,h,scene);copy.restore(e.snapshot());
   run(e,22);run(copy,22);
-  assert.equal(e.sample(7,h-1),3);
+  assert.equal(e.cells.filter(v=>v===176).length,1);
   assert.deepEqual(copy.snapshot(),e.snapshot());
 });

@@ -105,6 +105,7 @@ class IronWorkbench(unittest.TestCase):
     def test_one_flame_brush_preheats_an_exposed_iron_strip_locally(self):
         self.material(19,2);self.p.stroke(156,230,234,230)
         self.material(33,3);self.p.stroke(171,226,219,226)
+        self.p.steps(32)
         cells=harness.decode_cells(self.seed()["engine"])
         def surface(x):
             return (x,next(y for y in range(216,232) if cells[y*416+x]==33))

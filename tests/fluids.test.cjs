@@ -7,7 +7,7 @@ require('../catalog.js');
 require('../botany.js');
 require('../engine.js');
 const {Engine}=window.MatterSim;
-const AIR=0,SAND=1,WATER=2,STONE=3,OIL=11,MUD=15;
+const AIR=0,SAND=1,WATER=2,WALL = 201,OIL=11,MUD=15;
 function world(width=416,height=232) {
   const scene={width,height,seed:1948,cells:new Uint8Array(width*height),colors:new Uint32Array(width*height)};
   const ctx={getImageData:()=>({data:new Uint8ClampedArray(width*height*4)}),putImageData(){}};
@@ -15,8 +15,8 @@ function world(width=416,height=232) {
 }
 function run(e,n){for(let t=0;t<n;t++)e.step();}
 function walls(e,left,right,bottom){
-  for(let y=0;y<e.height;y++)for(const x of [left,right])e.paint(x,y,0,STONE);
-  for(let x=left+1;x<right;x++)e.paint(x,bottom,0,STONE);
+  for(let y=0;y<e.height;y++)for(const x of [left,right])e.paint(x,y,0,WALL);
+  for(let x=left+1;x<right;x++)e.paint(x,bottom,0,WALL);
 }
 function levels(e,left,right,bottom,which){
   const result=[];
@@ -65,14 +65,14 @@ test('oil and water cannot cross a sealed one-pixel wall or squeeze through a di
   for(const id of [OIL,WATER]){
     const e=world(48,28);
     walls(e,0,47,27);
-    for(let y=0;y<27;y++)e.paint(22,y,0,STONE);
+    for(let y=0;y<27;y++)e.paint(22,y,0,WALL);
     e.paint(8,12,6,id);run(e,180);
     for(let y=0;y<27;y++)for(let x=23;x<47;x++)assert.equal(e.sample(x,y),0);
     const c=world(12,12);
     // The two load-bearing walls meet at one diagonal corner, leaving a real
     // lower-right vacancy opposite the filled upper-left cell.
-    for(let y=0;y<12;y++){c.paint(11,y,0,STONE);c.paint(y<5?5:4,y,0,STONE);}
-    for(let x=5;x<12;x++)c.paint(x,0,0,STONE);
+    for(let y=0;y<12;y++){c.paint(11,y,0,WALL);c.paint(y<5?5:4,y,0,WALL);}
+    for(let x=5;x<12;x++)c.paint(x,0,0,WALL);
     c.paint(2,3,2,id);run(c,110);
     for(let y=0;y<12;y++)for(let x=(y<5?6:5);x<11;x++)assert.notEqual(c.sample(x,y),id);
   }
@@ -87,11 +87,11 @@ test('dry sand remains sand until it touches water, which is incorporated into w
   assert.ok(seen.includes('wet-sand'));
   assert.ok(e.moisture[e.cells.indexOf(MUD)]>0);
   const natural=world(8,12);
-  for(let y=0;y<12;y++)for(const x of [2,4])natural.paint(x,y,0,STONE);
-  natural.paint(3,11,0,STONE);natural.paint(3,9,0,SAND);
-  natural.paint(3,7,0,STONE);natural.paint(3,6,0,WATER);
+  for(let y=0;y<12;y++)for(const x of [2,4])natural.paint(x,y,0,WALL);
+  natural.paint(3,11,0,WALL);natural.paint(3,9,0,SAND);
+  natural.paint(3,7,0,WALL);natural.paint(3,6,0,WATER);
   // These particles belong to the seed. The player's sole intervention is
-  // removing the separating rock, which lets the spring reach the sand.
+  // removing the separating wall, which lets the spring reach the sand.
   natural.created.fill(0);run(natural,20);assert.equal(count(natural,MUD),0);
   natural.paint(3,7,0,0,'erase');run(natural,60);
   assert.equal(count(natural,MUD),1);

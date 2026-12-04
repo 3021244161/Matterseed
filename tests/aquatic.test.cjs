@@ -7,14 +7,14 @@ require('../engine.js');
 require('../systems.js');
 const fish = window.MatterAquatic;
 const WATER = 2,
-  ROCK = 3,
+  MASONRY = 176,
   SALT = 13,
   BRINE = 35;
 function tank(w = 28, h = 21, read) {
   const cells = new Uint8Array(w * h);
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++) {
-      cells[y * w + x] = x === 0 || x === w - 1 || y >= h - 2 ? ROCK : read ? read(x, y) : y >= 6 ? WATER : 0;
+      cells[y * w + x] = x === 0 || x === w - 1 || y >= h - 2 ? MASONRY : read ? read(x, y) : y >= 6 ? WATER : 0;
     }
   const ctx = {
     getImageData() {
@@ -86,7 +86,7 @@ test('one dissolved salt grain is diluted by a larger water volume and does not 
   assert.equal(a.health, 100);
 });
 test('a connected local salt sample stops at a sealed wall: fish in neighboring fresh and briny chambers have opposite outcomes', () => {
-  const { e, s } = tank(31, 22, (x, y) => (x === 15 ? ROCK : y >= 5 ? (x < 15 ? WATER : BRINE) : 0));
+  const { e, s } = tank(31, 22, (x, y) => (x === 15 ? MASONRY : y >= 5 ? (x < 15 ? WATER : BRINE) : 0));
   assert.equal(fish.sample(e, 14, 12).salinity, 0);
   assert.equal(fish.sample(e, 16, 12).salinity, 100);
   const left = release(s, 13, 12),

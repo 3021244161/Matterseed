@@ -228,11 +228,18 @@ class WorldBehavior(unittest.TestCase):
 
     def test_a_supported_brick_bridge_stays_up_until_both_pillars_are_cut(self):
         self.ui.new(name="双墩桥")
+        historical=browser_checks.game_version(self.pg)<(1,3,3)
+        deck_y=190 if historical else 185
         self.pg.locator("#brush-size").fill("2")
         self.ui.click('[data-material="176"]')
         self.stroke(157,230,157,190)
         self.stroke(207,230,207,190)
-        self.stroke(157,190,207,190)
+        self.stroke(157,deck_y,207,deck_y)
+        if not historical:
+            # Seat the beam directly on the tops of the posts instead of at
+            # their side faces. Rounded brush fringes settle before sampling.
+            self.ui.point(157,deck_y);self.ui.point(207,deck_y)
+            self.steps(75)
         built=self.export()
         self.steps(30)
         self.assertEqual(self.export(),built,"a floor-supported bridge must hold together")
@@ -241,12 +248,22 @@ class WorldBehavior(unittest.TestCase):
         self.stroke(151,209,163,209)
         self.steps(25)
         one_pillar=self.export()
-        self.assertEqual(one_pillar[190*416+182],176)
+        if historical:self.assertEqual(one_pillar[190*416+182],176)
+        else:
+            self.assertEqual(one_pillar[deck_y*416+182],0)
+            self.assertEqual(one_pillar[218*416+207],176)
+            after_first=min(y for y in range(deck_y-2,225) if one_pillar[y*416+182]==176)
+            self.assertGreater(after_first,deck_y+3)
         self.stroke(201,209,213,209)
+        cut=self.export()
         self.steps(60)
         collapsed=self.export()
-        self.assertEqual(collapsed[190*416+182],0)
-        self.assertTrue(any(collapsed[y*416+182]==176 for y in range(197,229)))
+        self.assertEqual(collapsed.count(176),cut.count(176))
+        self.assertEqual(collapsed[deck_y*416+182],0)
+        if historical:self.assertTrue(any(collapsed[y*416+182]==176 for y in range(197,229)))
+        else:
+            after_second=min(y for y in range(deck_y-2,229) if collapsed[y*416+182]==176)
+            self.assertGreater(after_second,after_first+3)
 
     def test_deer_head_contact_with_molten_metal_and_water_at_normal_gravity(self):
         # The glass observation stand shelters the hoof coordinate while the actual
@@ -320,7 +337,7 @@ class WorldBehavior(unittest.TestCase):
         self.ui.new(preset="hanging",name="真树浇水对照")
         if slab:
             self.pg.locator("#brush-size").fill("1")
-            self.ui.click('[data-material="3"]')
+            self.ui.click(f'[data-material="{browser_checks.construction_material(self.pg)}"]')
             self.stroke(42,48,91,48)
             self.steps(25)
         original=self.export()
@@ -370,7 +387,7 @@ class WorldBehavior(unittest.TestCase):
             self.ui.new(name="同尺寸干地对照")
             self.ui.click('[data-library="materials"]')
             self.pg.locator("#brush-size").fill("2")
-            self.ui.click('[data-material="3"]')
+            self.ui.click(f'[data-material="{browser_checks.construction_material(self.pg)}"]')
             self.stroke(145,230,255,230)
             self.steps(10)
             return self.actual_seed(),200,228
@@ -383,7 +400,7 @@ class WorldBehavior(unittest.TestCase):
             return self.actual_seed(),200,surface
         if kind=="bridge":
             self.pg.locator("#brush-size").fill("2")
-            self.ui.click('[data-material="3"]')
+            self.ui.click(f'[data-material="{browser_checks.construction_material(self.pg)}"]')
             for x in (149,251):self.stroke(x,231,x,waterline-9)
             self.ui.click('[data-material="5"]')
             self.stroke(146,waterline-13,254,waterline-13)

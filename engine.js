@@ -32,7 +32,7 @@
     ['空气', 'Air', '气体', '气体', '可容纳其他物质的空间。', '91b7c8'],
     ['沙子', 'Sand', '地质', '颗粒', '细小的砂砾会沿坡面堆积，遇水形成湿泥，接触熔岩时熔成玻璃。', 'dfba73 f7d798 cfa160 eac67e'],
     ['水', 'Water', '液体', '液体', '沿地势流向低处，可以滋养种子、浸软泥土，也能冷却熔岩。', '4ba9df 61b7dc 399aca 51b1db'],
-    ['岩石', 'Stone', '地质', '固体', '坚硬的基岩适合搭建堤坝，也能支撑悬空的地层。', '8592a2 a6b2be 788895 657484'],
+    ['岩石', 'Stone', '地质', '颗粒', '沉重的石粒会沿坡滚落，在水中沉底。挖开底层后，堆积的岩石会塌落。', '8592a2 a6b2be 788895 657484'],
     ['泥土', 'Soil', '地质', '颗粒', '土粒落在地面堆成斜坡，挖去底层会塌落。水渗入裸露土壤后会形成泥浆。', '936747 a5744d 81563c 72503d'],
     ['木材', 'Wood', '生命', '固体', '树干可以搭桥、分流。遇火后，它会留下发热的余烬。', 'a37145 c09054 98603b 795237'],
     ['火焰', 'Fire', '能量', '能量', '短暂跃动的火苗。靠近木材或油面时，会引燃相邻的燃料。', 'ffa94d f9d873 f98737 f05c36'],
@@ -45,7 +45,7 @@
     ['盐', 'Salt', '地质', '颗粒', '细白的晶粒能够融化冰雪，重新释放液态水。', 'e3dddd f9f1e3 d3d0d9 e8e6d8'],
     ['水晶', 'Crystal', '地质', '固体', '带有棱面的晶体。在水汽中，它的边缘会结出新的晶簇。', 'ac8ce0 cca4ed 9671c9 8065b3'],
     ['泥浆', 'Mud', '液体', '黏液', '浸水的土壤会缓缓淌落，遇火烘干后会形成黏土。', '8c6a4b a07c54 795c47 765942'],
-    ['灰烬', 'Ash', '地质', '颗粒', '燃烧留下的轻灰会随坡堆积，遇水沉降为泥浆。', '959094 aba6a5 807e86 696b75'],
+    ['灰烬', 'Ash', '地质', '颗粒', '木余烬和草叶每燃尽五格留下一格轻灰。灰会沿坡堆积，遇水沉降为泥浆。', '959094 aba6a5 807e86 696b75'],
     ['雪', 'Snow', '地质', '颗粒', '松软的白色晶粒会轻轻飘落，受热后重新融为水。', 'e4f3f1 f2f6ed d0e7ec c3dee5'],
     ['苔藓', 'Moss', '生命', '固体', '细密的绿色植被。附近有水时，它能沿岩面长出新的绒毯。', '8ba768 a0b76e 729556 648457'],
     ['玻璃', 'Glass', '地质', '固体', '由熔融沙粒形成的透亮固体，适合给水渠筑起边墙。', 'a5d5ca c7e5d9 87beb7 73aba8'],
@@ -117,7 +117,7 @@
     ['brine', '盐融冰雪', [SALT, ICE], WATER, '把细盐洒在冰块或积雪上，融出一条水道。'],
     ['char', '木材炭化', [WOOD, FIRE], EMBER, '点燃一块木材，它会先变成仍有热度的余烬。'],
     ['oilfire', '油面燃烧', [OIL, FIRE], FIRE, '让火苗接触油面。注意刚点燃时的亮焰，以及随后逐段蔓延的火线。'],
-    ['extinguish', '余烬熄灭', [EMBER, WATER], ASH, '用水浇熄余烬，留下灰烬和一缕蒸汽。'],
+    ['extinguish', '余烬熄灭', [EMBER, WATER], ASH, '用水浇熄余烬会冒出蒸汽。木余烬按植物燃尽量累计留下少量灰。'],
     ['dry', '烘干泥浆', [MUD, FIRE], CLAY, '在火边烘干泥浆，软泥会逐渐定形成黏土。'],
     ['kiln', '黏土烧结', [CLAY, LAVA], STONE, '让黏土与熔岩接触，高热会将它烧结成岩石。'],
     ['settle', '灰烬沉降', [ASH, WATER], MUD, '用水冲洗灰烬，让它沉降成一层泥浆。'],
@@ -175,6 +175,11 @@
     [BRINE, 7], [SPRING, 6], [WAX_LIQUID, 4]]) { density[type] = mass; motion[type] = 2; }
   for (const type of [STEAM, SMOKE, FIRE, CLOUD, RAINCLOUD, SPORE_DUST]) { density[type] = 1; motion[type] = 3; }
   for (const {id, density: mass, motion: kind} of extras.materials) { density[id] = mass; motion[id] = kind; }
+  const looseMinerals=new Set(extras.materials.filter(m=>m.rawMineral).map(m=>m.id));
+  for(const [id,mass] of [[STONE,11],[CRYSTAL,11],[EMBER,11],[OBSIDIAN,11],[METAL,14],[SANDSTONE,11],
+      [LIMESTONE,11],[COAL,11],[COPPER,14],[IRON,14],[PEAT,9],[WAX,11],[BASALT,11]]){
+    looseMinerals.add(id);motion[id]=1;density[id]=mass;elements[id].state='颗粒';
+  }
   density[66]=9; // Fine kaolin is a mineral sediment, denser than water.
   const materialProperties = physics.materialProperties(elements, motion, density);
   const isGas = id => motion[id] === 3;
@@ -284,6 +289,7 @@
       this.spring = scene.spring || null;
       this.tick = 0;
       this.phaseEvents=[];this.eventTiles=new Map();this.eventTick=-1;
+      this.forestAshRemainder=0;
       this.onDiscover = onDiscover;
       this.discovered = new Set();
       for (let i = 0; i < size; i++) {
@@ -303,8 +309,9 @@
       }
       physics.rebuild(this);
       window.MatterThermal.rebuild(this);
-      this.support = new window.MatterSupport.Solver(this,motion,this.supportAnchors);
+      this.support = new window.MatterSupport.Solver(this,motion,looseMinerals);
       this.support.wakeSoil();
+      this.support.wakeMinerals();
       this.geology = new window.MatterGeology.Solver(this);
       this.oilWeathered=0;
       this.pollution=new window.MatterPollution.Field(this);
@@ -400,6 +407,17 @@
       if(original===MOLTEN&&product===IRON)this.recordPhase('melt-to-iron',i,original);
       if(product===STEAM && [WATER,SPRING,BRINE,146].includes(original))this.recordPhase('water-to-steam',i,original);
       if(product===WATER && original===ICE)this.recordPhase('ice-to-water',i,original);
+    }
+
+    forestResidue() {
+      this.forestAshRemainder++;
+      if (this.forestAshRemainder < 5) return AIR;
+      this.forestAshRemainder = 0;
+      return ASH;
+    }
+
+    emberResidue(i) {
+      return this.organicOrigin[i] === 1 ? this.forestResidue() : ASH;
     }
 
     sample(x, y) {
@@ -508,7 +526,10 @@
         }
         const oilBefore=(low!==OIL && high!==OIL)?this.pollution.massAt(a)+this.pollution.massAt(b):0;
         if (nextA !== null) { this.recordTransition(a,nextA); this.write(a, nextA); }
-        if (nextB !== null) { this.recordTransition(b,nextB); this.write(b, nextB); }
+        if (nextB !== null) {
+          const product = key === 'extinguish' ? this.emberResidue(b) : nextB;
+          this.recordTransition(b,product); this.write(b,product);
+        }
         if (effect) effect(this, a, b);
         if(oilBefore)this.pollution.conserveReaction(a,b,oilBefore);
         if (key) this.unlock(key);
@@ -595,10 +616,11 @@
       }
       if (isGas(id)) { this.gas(i, id, side); return; }
       if (id === EMBER) {
-        if (!this.life[i]) this.write(i, ASH);
+        if (!this.life[i]) this.write(i, this.emberResidue(i));
         else {
           this.life[i]--;
           if (this.random() < .025) this.vapor(i, FIRE);
+          if(this.rules.gravity && (this.rules.gravity!==.5 || !(this.tick%2)))this.flow(i,id,side);
         }
         return;
       }
@@ -761,11 +783,12 @@
       for(let i=0;i<this.cells.length;i++)if(this.burialAge[i]||this.organicOrigin[i])geologyFields.push([i,this.burialAge[i],this.organicOrigin[i]]);
       const oilFields=[];
       for(let i=0;i<this.cells.length;i++)if(this.oilResidue[i] !== (this.cells[i]===11?100:0))oilFields.push([i,this.oilResidue[i]]);
-      return {version: 4, oilFields,oilWeathered:this.oilWeathered,fields:physics.encode(this), geologyFields, foliage:this.foliage.snapshot(), width: this.width, height: this.height, tick: this.tick,
+      return {version: 4, rockMotion:1, ...(this.forestAshRemainder ? {forestAshRemainder:this.forestAshRemainder} : {}), oilFields,oilWeathered:this.oilWeathered,fields:physics.encode(this), geologyFields, foliage:this.foliage.snapshot(), width: this.width, height: this.height, tick: this.tick,
         seed: this.randomState, rules: {...this.rules}, lastGrowth: this.lastGrowth, data: base64(Uint8Array.from(bytes))};
     }
 
     restore(snapshot) {
+      if(snapshot?.rockMotion!==undefined&&snapshot.rockMotion!==1)throw new Error('存档中的矿粒运动版本无效');
       if (!snapshot || ![1,2,3,4].includes(snapshot.version) || (snapshot.version >= 2 && typeof snapshot.fields !== 'string') || !validSeed(snapshot.seed) || !validSeed(snapshot.tick) ||
         snapshot.width !== this.width || snapshot.height !== this.height ||
         typeof snapshot.data !== 'string' || snapshot.data.length > this.cells.length * 12) throw new Error('存档与当前世界不兼容');
@@ -776,6 +799,8 @@
         throw new Error('存档中的世界规则无效');
       }
       const bytes = Uint8Array.from(atob(snapshot.data), c => c.charCodeAt(0));
+      const ashRemainder = snapshot.forestAshRemainder === undefined ? 0 : snapshot.forestAshRemainder;
+      if (!Number.isInteger(ashRemainder) || ashRemainder < 0 || ashRemainder > 4) throw new Error('森林灰烬余量无效');
       const size = this.cells.length;
       const cells = new Uint8Array(size), colors = new Uint32Array(size), life = new Uint8Array(size);
       const active = new Uint8Array(size), created = new Uint8Array(size);
@@ -836,6 +861,7 @@
       Object.assign(this,restoredFields);
       this.foliage.layers=restoredFoliage;
       this.tick = snapshot.tick >>> 0;
+      this.forestAshRemainder = ashRemainder;
       this.phaseEvents.length=0;this.eventTiles.clear();this.eventTick=-1;
       this.randomState = (snapshot.seed >>> 0) || 0x2468ace;
       if(snapshot.version<4){
@@ -856,6 +882,7 @@
       window.MatterThermal.rebuild(this);
       this.support.rebuild();
       if(snapshot.version<4)this.support.wakeSoil();
+      if(snapshot.rockMotion!==1)this.support.wakeMinerals();
       this.geology.rebuild();
       this.oilWeathered=snapshot.version===4?snapshot.oilWeathered:0;this.pollution.rebuild();
       this.render();

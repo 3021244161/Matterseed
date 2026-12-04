@@ -62,7 +62,8 @@
   // traversal also closes a diagonal crack between two touching solid corners.
   function contactBlock(e,x,y){
     const id=e.cells[y*e.width+x];
-    return !!id && e.materialProperties[id].transport==='cohesive'&&!window.MatterFoliage.isLeaf(id);
+    return !!id && (e.materialProperties[id].transport==='cohesive' || e.support.looseMinerals.has(id)) &&
+      !window.MatterFoliage.isLeaf(id);
   }
   function clearContactRay(e,x,y,dx,dy){
     if(Math.abs(dx)+Math.abs(dy)<=1)return true;
@@ -314,7 +315,9 @@
         if(!this.inside(x,y))continue;
         const phase=this.engine.materialProperties[this.read(x,y)].transport;
         if(phase!=='gas'&&phase!=='liquid')continue;
-        if(rise && this.engine.materialProperties[this.read(x,y+1)].transport!=='cohesive')continue;
+        const footing=this.read(x,y+1);
+        if(rise && this.engine.materialProperties[footing].transport!=='cohesive' &&
+           !this.engine.support.looseMinerals.has(footing))continue;
         if(!this.headFits(a,x,y,dx))continue;
         a.x=x;a.y=y;a.heading=dx;return;
       }

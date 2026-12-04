@@ -18,16 +18,39 @@ from playwright.sync_api import sync_playwright, expect
 ROOT = Path(os.environ.get("MATTERSEED_WEB_ROOT", Path(__file__).resolve().parents[1]))
 
 
-def expected_palette_count(page):
-    # Historical release comparisons use the same harness. The wall joined in 1.3.
+def game_version(page):
     version=page.evaluate("document.querySelector('meta[name=application-version]')?.content || '1.0.0'")
-    major,minor=(int(v) for v in version.split(".")[:2])
-    return 201 if (major,minor)>=(1,3) else 200
+    return tuple(int(v) for v in version.split(".")[:3])
+
+
+def expected_palette_count(page):
+    return 201 if game_version(page)>=(1,3) else 200
+
+
+def construction_material(page):
+    # Old releases used rigid stone. Keep those fixtures reproducible and build
+    # new containers and supports from masonry once ordinary rock becomes loose.
+    return 176 if game_version(page)>=(1,3,3) else 3
 
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *args):
         pass
+
+
+def occupied_records(snapshot):
+    """Material, three pigment channels, lifetime and activity bits by occupied index."""
+    data=base64.b64decode(snapshot["data"],validate=True)
+    cells={};i=offset=0
+    while offset<len(data):
+        count=int.from_bytes(data[offset:offset+2],"little")
+        if data[offset+2]:
+            entry=data[offset+2:offset+8]
+            for j in range(i,i+count):cells[j]=entry
+            offset+=8
+        else:offset+=3
+        i+=count
+    return cells
 
 
 def decode_cells(snapshot):
@@ -70,10 +93,16 @@ class BrowserAcceptance(unittest.TestCase):
         self.ctx = self.browser.new_context(viewport={"width": 1280, "height": 900}, accept_downloads=True)
         self.pg = self.ctx.new_page()
         self.errors = []
+        failed_assets=[]
         self.pg.on("pageerror", lambda err: self.errors.append(str(err)))
+        self.pg.on("requestfailed",lambda req:failed_assets.append((req.url,req.failure)))
         self.pg.set_default_timeout(5000)
         self.pg.goto(self.url)
-        expect(self.pg.locator("[data-material]")).to_have_count(expected_palette_count(self.pg))
+        try:
+            expect(self.pg.locator("[data-material]")).to_have_count(expected_palette_count(self.pg),timeout=15000)
+        except AssertionError as exc:
+            self.ctx.close()
+            raise AssertionError(f"{exc}\nPage errors: {self.errors}; failed assets: {failed_assets}") from exc
 
     def tearDown(self):
         self.ctx.close()
@@ -345,7 +374,7 @@ class BrowserAcceptance(unittest.TestCase):
     def test_11_default_brush_garden_reaches_flower_and_seeds(self):
         self.new("lab","empty","Garden")
         self.click('[data-task="garden"]');self.click("#begin-task")
-        self.click('[data-material="3"]')
+        self.click(f'[data-material="{construction_material(self.pg)}"]')
         for x in list(range(160,227,6))+[226]:
             self.point(x,190)
         for y in range(162,191,6):
