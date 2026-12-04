@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const {cultivate} = require('./greenhouse.cjs');
 global.window = {};
 require('../catalog.js');
 require('../engine.js');
@@ -89,14 +90,13 @@ test('only germination, maturation and reproductive products follow the growth c
   assert.deepEqual(covered,growingProducts);
 });
 
-function makeEngine(onDiscover) {
-  const width=2,height=1;
+function makeEngine(onDiscover,width=2,height=1) {
   const ctx={getImageData:()=>({data:new Uint8ClampedArray(width*height*4)}),putImageData(){}};
   return new Engine({getContext:()=>ctx},{width,height,seed:200,
-    cells:new Uint8Array(2),colors:new Uint32Array(2)},onDiscover);
+    cells:new Uint8Array(width*height),colors:new Uint32Array(width*height)},onDiscover);
 }
 
-test('all extended guide entries unlock with the real brush, tick and products in both orientations', () => {
+test('extended entries unlock with actual products in both orientations, including cultivated specimens', () => {
   for(const r of reactions) {
     for (const reverse of [false,true]) {
       const before=reverse ? [...r.inputs].reverse() : r.inputs;
@@ -105,11 +105,17 @@ test('all extended guide entries unlock with the real brush, tick and products i
       let observed;
       const engine=makeEngine(id=>{
         if(id===r.id && !observed) observed=Array.from(engine.cells);
-      });
-      assert.equal(engine.paint(0,0,0,before[0]),1,r.name);
-      assert.equal(engine.paint(1,0,0,before[1]),1,r.name);
-      for(let i=0;i<8 && !observed;i++) engine.step();
-      assert.deepEqual(observed,after,r.name+(reverse?' (reversed)':''));
+      },r.growth?11:2,r.growth?10:1);
+      if(r.growth) {
+        cultivate(engine,r,reverse);
+      } else {
+        // The bench starts from the harvested reagents named by this recipe.
+        engine.write(0,before[0]);engine.write(1,before[1]);
+      }
+      for(let i=0;i<(r.growth?180:8) && !observed;i++)engine.step();
+      const label=r.name+(reverse?' (reversed)':'');
+      if(r.growth)assert.ok(observed?.includes(r.output),label);
+      else assert.deepEqual(observed,after,label);
     }
   }
 });

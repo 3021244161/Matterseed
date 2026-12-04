@@ -84,14 +84,16 @@ test('laboratory completion follows actual engine reactions',()=>{
   engine.paint(14,12,0,41);engine.paint(15,12,0,2);run(world,8);
   assert.ok(sys.progress().find(m=>m.metric==='soilcycle').complete);
   assert.equal(sys.progress().find(m=>m.metric==='bloom').complete,false);
-  engine.paint(14,11,0,7);run(world,20);
+  engine.paint(14,11,0,7);run(world,24);
+  assert.equal(sys.progress().find(m=>m.metric==='bloom').complete,false);
+  run(world,96);
   assert.ok(sys.progress().find(m=>m.metric==='bloom').complete);
   assert.equal(sys.observe('imaginary'),false);
 });
 
 test('deer forage, breed, pass down alleles and return compost when starved',()=>{
   const world=blank(),{sys,engine}=world;
-  for(let x=0;x<engine.width;x++){engine.paint(x,21,0,3);engine.paint(x,20,0,8);}
+  for(let x=0;x<engine.width;x++){engine.paint(x,21,0,3);engine.write(20*engine.width+x,8);}
   sys.place('grazer',11,19);sys.place('grazer',14,19);
   const parents=sys.agents.map(a=>({...a.genes}));
   run(world,480);
@@ -107,7 +109,7 @@ test('deer forage, breed, pass down alleles and return compost when starved',()=
 test('butterflies feed, leave pollinated seeds and deplete a flower until its nectar regrows',()=>{
   const world=blank('genesis'),{sys,engine}=world;
   for(let x=2;x<40;x++)engine.paint(x,19,0,3);
-  engine.paint(15,18,0,38);sys.place('pollinator',15,17);
+  engine.write(18*engine.width+15,38);sys.place('pollinator',15,17);
   run(world,8);
   assert.equal(sys.counters.pollinated,1);
   assert.equal(sys.nectarSites.size,1);
@@ -119,7 +121,7 @@ test('growth settings pause reproduction and pollen, retain foraging and buildin
   function deerHabitat(rate){
     const world=blank(),{sys,engine}=world;
     engine.rules.growth=rate;
-    for(let x=0;x<engine.width;x++){engine.paint(x,21,0,3);engine.paint(x,20,0,8);}
+    for(let x=0;x<engine.width;x++){engine.paint(x,21,0,3);engine.write(20*engine.width+x,8);}
     sys.place('grazer',11,19);sys.place('grazer',14,19);
     return world;
   }
@@ -135,7 +137,7 @@ test('growth settings pause reproduction and pollen, retain foraging and buildin
 
   const blossom=blank('genesis',12,15),{sys,engine}=blossom;
   engine.rules.growth=0;
-  for(let x=0;x<12;x++){engine.paint(x,13,0,3);if(x%2)engine.paint(x,12,0,38);}
+  for(let x=0;x<12;x++){engine.paint(x,13,0,3);if(x%2)engine.write(12*engine.width+x,38);}
   sys.place('pollinator',5,11);run(blossom,8);
   assert.ok(sys.counters.fed>0);assert.equal(sys.counters.pollinated,0);
   const [site,ripe]=[...sys.nectarSites][0];

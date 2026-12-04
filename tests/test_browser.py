@@ -249,20 +249,26 @@ class BrowserAcceptance(unittest.TestCase):
             finally:
                 ctx.close()
 
+    def steps(self, count):
+        # The normal single-step control drives both simulation layers.
+        self.pg.locator("#step").evaluate("(button,n)=>{for(let i=0;i<n;i++)button.click()}",count)
+
     def test_07_pause_and_resume_extended_growth(self):
         self.new()
-        self.click("#rules");self.pg.select_option("#gravity","0");self.pg.select_option("#growth","0");self.click("#apply-rules")
-        self.click('[data-material="37"]');self.point(105,70)
-        self.click('[data-material="105"]');self.point(111,70)
-        for _ in range(3):
-            self.click("#step")
+        self.click("#rules");self.pg.select_option("#growth","0");self.click("#apply-rules")
+        self.click('[data-material="37"]')
+        for x in range(88,130,6):
+            self.point(x,92)
+        self.click('[data-material="105"]');self.point(109,55)
+        self.steps(110)
         stopped=self.snapshot()
+        self.assertIn(105,decode_cells(stopped["engine"]))
         self.assertNotIn(106,decode_cells(stopped["engine"]))
         self.navigate("sandbox");self.click("#rules");self.pg.select_option("#growth","1");self.click("#apply-rules")
-        for _ in range(10):
-            self.click("#step")
+        self.steps(100)
         resumed=self.snapshot()
         self.assertIn(106,decode_cells(resumed["engine"]))
+
     def test_08_parallel_history_reconnects_after_portable_import(self):
         self.new("sandbox","empty","Origin")
         self.click("#save-world");self.navigate("worlds")
@@ -294,3 +300,57 @@ class BrowserAcceptance(unittest.TestCase):
             expect(tab.locator("#world-name")).to_contain_text("Origin")
         finally:
             second.close()
+
+    def test_09_probe_thermal_history_and_airborne_flowers(self):
+        self.new()
+        self.click("#rules");self.pg.select_option("#gravity","0");self.click("#apply-rules")
+        self.click('[data-material="4"]');self.point(170,60)
+        self.click('[data-tool="probe"]');self.point(170,60)
+        expect(self.pg.locator("#dialog-title")).to_contain_text("泥土")
+        expect(self.pg.locator(".probe-stat").filter(has_text="温度").first).to_contain_text("20 °C")
+        self.click("#dialog-close")
+        self.click('[data-tool="heat"]')
+        for _ in range(12):
+            self.point(170,60)
+        saved=self.snapshot()
+        self.assertTrue({"desiccate","earthmelt"}<=set(saved["discoveries"]))
+        self.assertEqual(saved["engine"]["version"],2)
+        self.assertTrue(saved["engine"]["fields"])
+        self.navigate("sandbox");self.click('[data-material="38"]');self.point(250,40)
+        immediate=self.snapshot()
+        cells=decode_cells(immediate["engine"])
+        self.assertIn(7,cells)
+        self.assertNotIn(38,cells)
+
+    def test_10_original_v1_world_upgrades_to_portable_physics_fields(self):
+        fixture=Path(__file__).parent/"fixtures"/"matterseed-1.0.json"
+        legacy=json.loads(fixture.read_text(encoding="utf8"))
+        self.navigate("worlds")
+        self.pg.set_input_files("#import-file",str(fixture))
+        expect(self.pg.locator(".world-card")).to_have_count(1)
+        self.click('[data-save-action="load"]');self.click("#confirm-load")
+        upgraded=self.snapshot()
+        self.assertEqual(upgraded["version"],2)
+        self.assertEqual(legacy["engine"]["tick"],upgraded["engine"]["tick"])
+        self.assertEqual(decode_cells(legacy["engine"]),decode_cells(upgraded["engine"]))
+        self.assertTrue(upgraded["engine"]["fields"])
+
+    def test_11_default_brush_garden_reaches_flower_and_seeds(self):
+        self.new("lab","empty","Garden")
+        self.click('[data-task="garden"]');self.click("#begin-task")
+        self.click('[data-material="3"]')
+        for x in list(range(160,227,6))+[226]:
+            self.point(x,190)
+        for y in range(162,191,6):
+            self.point(160,y);self.point(226,y)
+        self.click('[data-material="41"]');self.point(193,164);self.steps(72)
+        self.click('[data-material="2"]');self.point(193,143);self.steps(80)
+        self.click('[data-material="7"]');self.point(193,140);self.steps(160)
+        checkpoint=self.snapshot()
+        self.assertIn("bloom",checkpoint["discoveries"])
+        self.assertIn(38,decode_cells(checkpoint["engine"]))
+        self.navigate("sandbox");self.click('[data-material="2"]')
+        for x in [186,193,200]:
+            self.point(x,146)
+        self.steps(130)
+        self.assertIn("garden",self.snapshot()["completed"])

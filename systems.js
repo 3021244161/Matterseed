@@ -11,7 +11,7 @@
     ['civilization','文明演进','居民自寻食物、收集木料，并在聚落里建屋养育后代。']
   ]);
   const items = [
-    ['generator','风力发电机','工程',32,'为 12 格内的导线或设备送电。'],
+    ['generator','风力发电机','工程',32,'为 12 格内的节点或设备供电，也能给接触的铜、铁等导体充电。'],
     ['wire','输电节点','工程',3,'在相距 12 格以内的节点间延长电路。'],
     ['pump','调水泵','工程',18,'通电后从左侧与下方 7 格内取水，将原液送到右侧出水口。'],
     ['heater','电热炉','工程',18,'通电后加热周围 5 格内的材料。'],
@@ -184,14 +184,30 @@
       }
       return best;
     }
+    hasPower(device){
+      if(device.powered)return true;
+      if(device.type!=='heater' && device.type!=='pump')return false;
+      const i=device.y*this.width+device.x, engine=this.engine;
+      if(engine.charge[i]>=36)return true;
+      for(let d=0;d<4;d++){
+        const n=engine.neighbor(i,d);
+        if(n>=0 && engine.charge[n]>=36)return true;
+      }
+      return false;
+    }
     powerDevices(){
       for(const d of this.devices){
-        if(!d.powered)continue;
-        if(d.type==='pump'){
+        if(!this.hasPower(d))continue;
+        if(d.type==='generator' || d.type==='wire'){
+          const at=d.y*this.width+d.x;
+          for(const i of [at, ...[0,1,2,3].map(dir=>this.engine.neighbor(at,dir))]){
+            if(i>=0)window.MatterPhysics.energize(this.engine,i);
+          }
+        }else if(d.type==='pump'){
           const src=this.nearest(d.x,d.y,7,(id,x)=>x<=d.x&&water.has(id));
           if(!src)continue;
           const out=[[4,-2],[4,-1],[5,-2],[5,-1],[4,0]].map(([x,y])=>[d.x+x,d.y+y]).find(([x,y])=>this.free(x,y));
-          if(out){const id=this.read(...src);this.write(...src,0);this.write(...out,id);this.counters.pumped++;}
+          if(out){this.engine.swap(src[1]*this.width+src[0],out[1]*this.width+out[0]);this.engine.hasWork=true;this.counters.pumped++;}
         }else if(d.type==='heater'){
           for(let y=Math.max(0,d.y-5);y<=Math.min(this.height-1,d.y+5);y++)
             for(let x=Math.max(0,d.x-5);x<=Math.min(this.width-1,d.x+5);x++){
@@ -332,7 +348,7 @@
     }
     progress(){return missions.filter(m=>m.mode===this.mode).map(m=>({...m,value:Math.min(m.target,this.value(m.metric)),complete:this.completed.has(m.id)}));}
     stats(){
-      return {population:this.agents.length,grazers:this.agents.filter(a=>a.type==='grazer').length,pollinators:this.agents.filter(a=>a.type==='pollinator').length,residents:this.agents.filter(a=>a.type==='resident').length,powered:this.devices.filter(d=>d.type!=='generator'&&d.type!=='wire'&&d.powered).length,devices:this.devices.length,homes:this.homes.length,births:this.counters.births,stock:this.stock,budget:this.budget,discoveries:this.seen.size,stage:this.completed.size};
+      return {population:this.agents.length,grazers:this.agents.filter(a=>a.type==='grazer').length,pollinators:this.agents.filter(a=>a.type==='pollinator').length,residents:this.agents.filter(a=>a.type==='resident').length,powered:this.devices.filter(d=>d.type!=='generator'&&d.type!=='wire'&&this.hasPower(d)).length,devices:this.devices.length,homes:this.homes.length,births:this.counters.births,stock:this.stock,budget:this.budget,discoveries:this.seen.size,stage:this.completed.size};
     }
     snapshot(){
       return copy({version:1,mode:this.mode,seed:this.seed,width:this.width,height:this.height,randomState:this.randomState,tick:this.tick,nextId:this.nextId,budget:this.budget,stock:this.stock,
@@ -376,7 +392,7 @@
       for(const d of this.devices){
         stamp(ctx,d.x,d.y,sprites[d.type]);
         if(d.type==='wire'){ctx.fillStyle=d.powered?'#ffcc76':'#556878';ctx.fillRect(d.x,d.y-1,1,1);}
-        else if(d.powered){ctx.fillStyle=this.tick%24<18?'#f8d882':'#90bc79';ctx.fillRect(d.x+1,d.y-2,2,1);}
+        else if(this.hasPower(d)){ctx.fillStyle=this.tick%24<18?'#f8d882':'#90bc79';ctx.fillRect(d.x+1,d.y-2,2,1);}
         if(d.type==='generator'){
           const p=Math.floor(this.tick/5)%4;
           const blades=[[[0,-3],[2,1],[-2,1]],[[2,-2],[1,2],[-2,0]],[[2,-1],[0,3],[-2,-1]],[[2,0],[-1,2],[-1,-2]]][p];

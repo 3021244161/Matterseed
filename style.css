@@ -1702,3 +1702,13 @@ kbd {
     font-size: 11px;
   }
 }
+
+.probe-readout {
+  position:absolute; left:10px; bottom:37px; max-width:calc(100% - 20px);
+  background:#141722e8; color:#e7e0ef; padding:6px 9px; border-radius:4px;
+  font:12px/1.45 "Segoe UI","Microsoft YaHei UI",sans-serif; pointer-events:none;
+}
+.probe-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 12px;margin:7px 0 16px}
+.probe-stat {display:flex;flex-direction:column;gap:3px;padding:5px 0;border-bottom:1px solid var(--border);font-size:12px}
+.probe-stat span {color:var(--muted)}.probe-stat strong {font-weight:600}
+@media(max-width:640px){.probe-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.tool-list{gap:1px}.tools{grid-template-columns:minmax(0,1fr) 87px}.tool{min-width:23px}}

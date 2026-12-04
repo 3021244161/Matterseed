@@ -4,12 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#101116">
+  <meta name="application-version" content="1.1.0">
   <title>Matterseed 万物之种 · 沙盒工作台</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="assets/icons.js"></script>
   <script defer src="sprites.js"></script>
   <script defer src="landscape.js"></script>
   <script defer src="catalog.js"></script>
+  <script defer src="physics.js"></script>
+  <script defer src="fluids.js"></script>
+  <script defer src="thermal.js"></script>
+  <script defer src="botany.js"></script>
   <script defer src="engine.js"></script>
   <script defer src="systems.js"></script>
   <script defer src="seeds.js"></script>
@@ -57,6 +62,7 @@
             <canvas width="416" height="232" id="world" tabindex="0" aria-label="可绘制世界。方向键移动笔刷，回车放置元素。"></canvas>
             <div class="brush-cursor" id="brush-cursor"></div>
             <div class="world-hud"><span class="reticle"></span><span id="world-coords">416 × 232</span></div>
+            <output id="probe-readout" class="probe-readout" hidden></output>
             <label class="quick-palette"><span>放置</span><select id="quick-pick" aria-label="全屏选材"></select></label>
             <button id="mission-hud" class="mission-hud" title="查看当前目标" hidden></button>
           </div>

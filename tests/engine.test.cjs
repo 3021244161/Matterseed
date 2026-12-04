@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const {cultivate,baseBiology}=require('./greenhouse.cjs');
 global.window = {};
 require('../catalog.js');
 require('../engine.js');
@@ -149,15 +150,16 @@ test('pausing growth holds real planted acorns and duckweed, while material proc
   const seen = [];
   const sim = world(30, 16, 15, id => seen.push(id));
   sim.rules = {gravity: 0, growth: 0, weather: 'clear'};
+  sim.paint(4, 7, 0, 37);
   sim.paint(4, 6, 0, 105);
-  sim.paint(5, 6, 0, 37);
-  sim.paint(12, 6, 0, 122);
+  sim.write(6*sim.width+12,122);
+  sim.paint(12, 7, 0, 37);
   sim.paint(13, 6, 0, 2);
   sim.paint(21, 6, 0, 9);
   sim.paint(22, 6, 0, 1);
   advance(sim, 16);
   assert.equal(sim.sample(4, 6), 105);
-  assert.equal(sim.sample(5, 6), 37);
+  assert.equal(sim.sample(4, 7), 37);
   assert.equal(sim.sample(13, 6), 2);
   assert.ok(seen.includes('vitrify'));
   assert.equal(seen.includes('contact-37-105'), false);
@@ -167,25 +169,24 @@ test('pausing growth holds real planted acorns and duckweed, while material proc
   advance(restored, 8);
   assert.equal(restored.sample(4, 6), 105);
   restored.rules.growth = 1;
-  advance(restored, 4);
+  advance(restored, 120);
   assert.ok(restored.cells.includes(106));
   assert.equal(restored.sample(13, 6), 122);
 });
 
-test('doubled growth advances even certain reactions on the extra biological phase', () => {
+test('doubled growth shortens the time from sowing to the mature plant', () => {
   function planted(speed) {
     const sim = world();
     sim.rules.gravity = 0;
-    sim.step(); // The first tick after planting will be an even tick.
     sim.rules.growth = speed;
-    sim.paint(4, 6, 0, 105); sim.paint(5, 6, 0, 37);
+    sim.paint(4, 7, 0, 37); sim.paint(4, 6, 0, 105);
     return sim;
   }
   const normal = planted(1), fast = planted(2);
-  normal.step(); fast.step();
-  assert.equal(normal.sample(4, 6), 105);
+  advance(normal,42); advance(fast,42);
+  assert.ok(!normal.cells.includes(106));
   assert.ok(fast.cells.includes(106));
-  normal.step();
+  advance(normal,48);
   assert.ok(normal.cells.includes(106));
 });
 
@@ -193,13 +194,14 @@ test('direct watering stores actual water and seeds during a growth pause', () =
   const sim = world();
   sim.rules.growth = 0;
   sim.rules.gravity = 0;
+  sim.paint(5, 8, 0, 37);
   sim.paint(5, 7, 0, 7);
   assert.equal(sim.paint(5, 7, 0, 2, 'brush', 1), 1);
   advance(sim, 12);
   assert.equal(sim.sample(5, 7), 7);
   assert.equal(sim.cells.filter(id => id === 2).length, 1);
   sim.rules.growth = 2;
-  advance(sim, 15);
+  advance(sim, 28);
   assert.ok(sim.cells.includes(8));
 });
 
@@ -260,14 +262,14 @@ test('adjacent matter reacts, continuously unlocks repeat attempts and allows mu
   sim.step();
   assert.equal(seen.filter(key => key === 'quench').length, 2);
   sim.paint(20, 20, 0, 40);
-  sim.paint(21, 20, 0, 43);
+  sim.write(20*sim.width+21,43);
   advance(sim, 60);
   assert.ok(seen.includes('decompose'));
   sim.paint(19, 20, 0, 2);
   advance(sim, 10);
   assert.ok(seen.includes('soilcycle'));
   sim.paint(20, 19, 0, 7);
-  advance(sim, 2);
+  advance(sim, 100);
   assert.ok(seen.includes('bloom'));
   assert.ok(sim.cells.includes(38));
 });
@@ -287,20 +289,27 @@ test('cloud, rain and steam form a playable water cycle', () => {
   assert.ok(sim.cells.includes(2));
 });
 
-test('all 48 core journal entries can be observed using their listed materials or tools', () => {
+test('all core journal entries can be observed using their listed materials or tools', () => {
   const base = recipes.filter(recipe => recipe.inputs.every(id => id <= 52));
-  assert.equal(base.length, 48);
+  assert.ok(base.length >= 50);
   for (const recipe of base) {
     const seen = [];
     const sim = world(18, 18, 31, id => seen.push(id));
+    if(baseBiology.includes(recipe.id)) {
+      cultivate(sim,recipe);
+      advance(sim,180);
+      assert.ok(seen.includes(recipe.id),recipe.id);
+      continue;
+    }
     sim.rules.gravity = 0;
     const x = 8, y = recipe.id === 'cloud' ? 1 : 12;
     const a = y * sim.width + x, b = a + 1;
     if (recipe.id === 'mossbed') sim.paint(x + 1, y + 1, 0, 3);
+    sim.write(a, recipe.inputs[0]);
+    if (recipe.inputs.length > 1) sim.write(b, recipe.inputs[1]);
     for (let trial = 0; trial < 250 && !seen.includes(recipe.id); trial++) {
-      sim.write(a, recipe.inputs[0]);
-      if (recipe.inputs.length > 1) sim.write(b, recipe.inputs[1]);
-      if (recipe.id === 'conduction') sim.paint(x, y, 0, 0, 'heat');
+      if (recipe.inputs[1] === 6 && sim.cells[b] !== 6) sim.write(b,6);
+      if (['conduction','desiccate','earthmelt'].includes(recipe.id)) sim.paint(x, y, 0, 0, 'heat');
       if (recipe.id === 'freeze' || recipe.id === 'basalt') sim.paint(x, y, 0, 0, 'cool');
       advance(sim, 3);
     }
@@ -341,14 +350,17 @@ test('rejects malformed seeds, corrupted material runs and incompatible dimensio
   }
 });
 
-test('every catalog contact can be triggered by its actual pair in isolation', () => {
+test('each extended contact produces its journal event with the required culture or reagents', () => {
   for (const reaction of window.MatterCatalog.reactions) {
     const seen = [];
-    const sim = world(7, 7, 512, id => seen.push(id));
+    const sim = world(11, 10, 512, id => seen.push(id));
     sim.rules.gravity = 0;
-    sim.paint(3, 3, 0, reaction.inputs[0]);
-    sim.paint(4, 3, 0, reaction.inputs[1]);
-    sim.step();
+    if(reaction.growth)cultivate(sim,reaction);
+    else {
+      sim.write(3*sim.width+3,reaction.inputs[0]);
+      sim.write(3*sim.width+4,reaction.inputs[1]);
+    }
+    for(let n=0;n<(reaction.growth?180:8)&&!seen.includes(reaction.id);n++)sim.step();
     assert.ok(seen.includes(reaction.id), reaction.id);
   }
 });

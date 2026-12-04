@@ -34,6 +34,8 @@
     ['sample', '取样', 'crosshair', 'I'],
     ['heat', '加热', 'sun', 'H'],
     ['cool', '冷却', 'droplet', 'C'],
+    ['probe', '观察', 'eye', 'V'],
+    ['charge', '通电', 'zap', 'Q'],
   ];
   const tasks = [
     {
@@ -240,7 +242,7 @@
   function worldSnapshot() {
     return {
       format: MatterSeeds.FORMAT,
-      version: 1,
+      version: 2,
       ...world,
       engine: engine.snapshot(),
       systems: session.snapshot(),
@@ -370,12 +372,14 @@
   }
   function updateCursor() {
     const el = $('brush-cursor');
+    $('probe-readout').hidden = activeTool !== 'probe' || !point || view !== 'sandbox';
     if (!point || view !== 'sandbox') {
       el.style.display = 'none';
       return;
     }
     const rect = canvas.getBoundingClientRect(),
-      diameter = ((selectedItem ? 7 : activeTool === 'sample' ? 2 : radius * 2) * rect.width) / 416;
+      diameter =
+        ((selectedItem ? 7 : ['probe', 'sample'].includes(activeTool) ? 2 : radius * 2) * rect.width) / 416;
     el.style.cssText =
       'display:block;left:' +
       ((point.x + 0.5) / 416) * 100 +
@@ -388,6 +392,77 @@
       'px';
     $('world-coords').textContent =
       'X ' + String(point.x).padStart(3, '0') + '  Y ' + String(point.y).padStart(3, '0');
+    if (activeTool === 'probe') {
+      const s = engine.inspect(point.x, point.y);
+      $('probe-readout').textContent =
+        s.material.name +
+        ' · ' +
+        s.temperature +
+        ' °C · 湿度 ' +
+        s.moisture +
+        '% · 光照 ' +
+        s.light +
+        '%' +
+        (s.plant ? ' · ' + s.plant.stage : '');
+    }
+  }
+  function inspectPixel(pos) {
+    const s = engine.inspect(pos.x, pos.y);
+    if (!s) return;
+    const p = s.properties,
+      percent = (n) => Math.round(n * 100) + '%';
+    const rows = (list) =>
+      list
+        .map(
+          ([label, value]) =>
+            '<div class="probe-stat"><span>' +
+            escape(label) +
+            '</span><strong>' +
+            escape(value) +
+            '</strong></div>',
+        )
+        .join('');
+    const dynamic = [
+      ['坐标', pos.x + ', ' + pos.y],
+      ['温度', s.temperature + ' °C'],
+      ['湿度', s.moisture + '%'],
+      ['光照', s.light + '%'],
+      ['电势', s.charge + '%'],
+      ['腐蚀进度', s.corrosion + '%'],
+      ['燃烧', s.burning ? '剩余 ' + s.burning + ' 步' : '未燃烧'],
+    ];
+    if (s.plant) {
+      dynamic.push(['生长阶段', s.plant.stage], ['有效生长步', s.plant.age]);
+      if (s.plant.reason) dynamic.push(['限制条件', s.plant.reason]);
+    }
+    const constants = [
+      ['单位格质量', p.mass + ' 相对单位'],
+      ['相对密度', p.density],
+      ['受重力下落', p.gravity ? '是' : '否'],
+      ['流动黏度', percent(p.viscosity)],
+      ['热容量', p.heatCapacity],
+      ['导热性', percent(p.thermalConductivity)],
+      ['隔热性', percent(p.insulation)],
+      ['耐热阈值', p.heatResistance + ' °C'],
+      ['可燃性', percent(p.flammability)],
+      ['着火温度', p.flammability ? p.ignitionPoint + ' °C' : '不可燃'],
+      ['导电性', percent(p.conductivity)],
+      ['腐蚀性', percent(p.corrosivity)],
+      ['耐腐蚀性', percent(p.corrosionResistance)],
+      ['透光性', percent(p.transmission)],
+      ['孔隙吸水率', percent(p.porosity)],
+      ['磁场强度', percent(p.magneticStrength)],
+      ['磁响应', percent(p.magneticResponse)],
+    ];
+    showDialog(
+      s.material.name + ' · 像素观察',
+      '<h3>当前状态</h3><div class="probe-grid">' +
+        rows(dynamic) +
+        '</div><h3>材料性质</h3><div class="probe-grid">' +
+        rows(constants) +
+        '</div>',
+      true,
+    );
   }
   function locationOf(event) {
     const r = canvas.getBoundingClientRect();
@@ -397,6 +472,10 @@
     };
   }
   function deposit(p, tool, report = false) {
+    if (tool === 'probe') {
+      if (report) inspectPixel(p);
+      return;
+    }
     if (tool === 'sample') {
       const id = engine.sample(p.x, p.y);
       if (id) {
@@ -421,12 +500,15 @@
     canvas.setPointerCapture(e.pointerId);
     point = locationOf(e);
     const tool = e.button === 2 ? 'erase' : e.button === 1 ? 'sample' : activeTool;
-    if (tool !== 'sample') remember();
+    if (tool !== 'sample' && tool !== 'probe') remember();
     gesture = {
       id: e.pointerId,
       last: point,
       tool,
-      discrete: tool === 'sample' || (tool === 'brush' && !!selectedItem && selectedItem !== 'wire'),
+      discrete:
+        tool === 'probe' ||
+        tool === 'sample' ||
+        (tool === 'brush' && !!selectedItem && selectedItem !== 'wire'),
     };
     deposit(point, tool, true);
     tone(220 + selected * 2);
@@ -496,6 +578,7 @@
       if (changed) draw();
       if (now - statsAt > 650) {
         updateHUD();
+        if (activeTool === 'probe' && point) updateCursor();
         statsAt = now;
         if (world.mode !== 'sandbox') {
           const goals = session.progress();
@@ -512,6 +595,7 @@
     requestAnimationFrame(frame);
   }
   function renderTools() {
+    if (activeTool !== 'probe') $('probe-readout').hidden = true;
     $('tools').innerHTML = toolDefs
       .map(
         ([key, label, glyph, hotkey]) =>
@@ -665,7 +749,9 @@
         '</small><span class="kind">' +
         m.state +
         '</span></div><p>' +
-        escape(m.description) +
+        (window.MatterBotany.isCrop(m.id)
+          ? window.MatterBotany.sowingHint(m.id)
+          : escape(m.description)) +
         '</p></div>';
   }
   function renderTasks() {
@@ -842,13 +928,14 @@
   }
   function help() {
     showDialog(
-      '操作指南',
+      '操作指南 · 1.1.0',
       '<p>选择右侧的元素，在世界中按住并拖动。挖开河岸、为种子浇水，或从下方的探索实验开始。</p>' +
         [
           ['绘制或放置', '鼠标左键 / 触摸'],
           ['擦除 / 取样', '右键 / 中键'],
           ['绘制 · 擦除 · 取样', 'B · E · I'],
           ['加热 / 冷却', 'H / C'],
+          ['像素观察 / 通电', 'V / Q'],
           ['笔刷大小', '滚轮 / [ ]'],
           ['暂停 / 单步', '空格 / .'],
           ['撤销 / 重做', 'Ctrl Z / Ctrl Y'],
@@ -1313,7 +1400,7 @@
       // Persist canonical fields only. A local copy never trusts supplied thumbnails or IDs.
       const clean = {
         format: MatterSeeds.FORMAT,
-        version: 1,
+        version: 2,
         name: data.name,
         biome: data.biome,
         seed: data.seed,
@@ -1457,7 +1544,7 @@
     if (e.target === canvas && key === 'enter') {
       e.preventDefault();
       point ||= { x: 208, y: 116 };
-      if (!e.repeat) remember();
+      if (!e.repeat && !['probe', 'sample'].includes(activeTool)) remember();
       deposit(point, activeTool, true);
       draw();
       updateCursor();
