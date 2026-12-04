@@ -46,16 +46,50 @@
   const inventory=new Map(items.map(i=>[i.id,i]));
   const species=new Set(['grazer','pollinator','resident','fish']);
   const deviceTypes=new Set(['wire','pump','generator','heater','returnNode']);
-  const causes=['heat','cold','air','salt'];
+  const causes=['heat','cold','air','salt','oil'];
   const ecologyCounters=causes.map(cause=>cause+'Deaths');
   const flags=['pumped','heated','fed','pollinated','births','harvested','homesBuilt','residentBirths','deaths',...ecologyCounters];
-  const healthy=()=>({health:100,breath:90,chill:0,condition:'normal',hurtTicks:0});
+  const healthy=()=>({health:100,breath:90,chill:0,oilStress:0,oilExposure:0,condition:'normal',hurtTicks:0});
   const foods=new Set([7,8,18,38,39]);
   const nectar=new Set([38]);
   const water=new Set([2,35,36]);
   const ground=new Set([1,3,4,8,10,15,17,18,22,23,25,27,28,37,41,50,51,52]);
   const wood=new Set([5,40]);
   const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+  // A silhouette can extend several cells past its anchor. Only unobstructed
+  // contact contributes to heat, oil and breathing. The contacted wall cell
+  // itself is reachable; material on its far side is not. Grid-center ray
+  // traversal also closes a diagonal crack between two touching solid corners.
+  function contactBlock(e,x,y){
+    const id=e.cells[y*e.width+x];
+    return !!id && e.materialProperties[id].transport==='cohesive'&&!window.MatterFoliage.isLeaf(id);
+  }
+  function clearContactRay(e,x,y,dx,dy){
+    if(Math.abs(dx)+Math.abs(dy)<=1)return true;
+    const sx=Math.sign(dx),sy=Math.sign(dy),nx=Math.abs(dx),ny=Math.abs(dy);
+    let ix=0,iy=0;
+    while(ix<nx||iy<ny){
+      const tX=(2*ix+1)*ny,tY=(2*iy+1)*nx;
+      if(tX===tY){
+        if(contactBlock(e,x+sx,y)&&contactBlock(e,x,y+sy))return false;
+        x+=sx;y+=sy;ix++;iy++;
+      }else if(tX<tY){x+=sx;ix++;}
+      else{y+=sy;iy++;}
+      if(ix===nx&&iy===ny)return true;
+      if(contactBlock(e,x,y))return false;
+    }
+    return true;
+  }
+  function contactVisible(e,x,y,dx,dy){
+    if(clearContactRay(e,x,y,dx,dy))return true;
+    const xx=x+dx,yy=y+dy;
+    if(!contactBlock(e,xx,yy))return false;
+    // A tall body pressed along a wall can touch its exposed near face high
+    // above the anchor; the other side of the wall is still occluded.
+    const sx=Math.sign(dx),sy=Math.sign(dy);
+    if(sx&&!contactBlock(e,xx-sx,yy)&&clearContactRay(e,x,y,dx-sx,dy))return true;
+    return !!sy&&!contactBlock(e,xx,yy-sy)&&clearContactRay(e,x,y,dx,dy-sy);
+  }
   const safeInt=(x,a=0,b=0xffffffff)=>Number.isSafeInteger(x)&&x>=a&&x<=b;
   const copy = object => JSON.parse(JSON.stringify(object));
   const ok=(message,changed=0)=>({ok:true,message,changed});
@@ -391,12 +425,27 @@
     }
     environment(a,tick){
       const e=this.engine,pixels=animalPose(a,tick);
-      let peak=0,sum=0,cold=0,eyes=0,blocked=0;
+      // Land actors are positioned at their soles. An open head and back
+      // can protrude above a low foot guard, so their upper-body contacts
+      // originate on the same side of the wall at chest/head height.
+      // Fish already use a mid-body anchor and need no second reference.
+      const upperOffset=a.type==='grazer'?(a.generation>0&&a.age<75?4:8):a.type==='resident'?4:0;
+      const upperY=a.y-upperOffset,upperOpen=upperOffset>0&&upperY>=0&&!contactBlock(e,a.x,upperY);
+      let peak=0,sum=0,cold=0,eyes=0,blocked=0,oil=0,oilPeak=0;
       for(const [dx,dy,key] of pixels){
         const x=a.x+dx,y=a.y+dy;
         if(!this.inside(x,y))continue;
         const i=y*this.width+x,id=e.cells[i],kind=e.materialProperties[id].transport;
         const t=e.temperature[i];
+        const film=e.oilResidue[i]||0,coating=e.foliage.layers.size?e.foliage.at(i)?.oilResidue||0:0;
+        const contact=Math.max(film,coating);
+        const j=i+this.width;
+        const soleHazard=dy===0 && j<e.cells.length && e.cells[j] &&
+          (e.oilResidue[j] || e.temperature[j]>65 || e.temperature[j]<0);
+        if((contact || t>55 || t<2 || key==='e' || soleHazard) && !contactVisible(e,a.x,a.y,dx,dy)){
+          if(!upperOpen || -dy<upperOffset/2 || !contactVisible(e,a.x,upperY,dx,dy+upperOffset))continue;
+        }
+        oil+=contact;oilPeak=Math.max(oilPeak,contact);
         // Contact with liquid or hot solid transfers more heat than the same air temperature.
         const heat=Math.max(0,t-55)*(kind==='gas'?.30:1);
         peak=Math.max(peak,heat);sum+=heat;
@@ -409,17 +458,18 @@
         if(dy===0 && y+1<this.height){
           const j=i+this.width;
           if(e.cells[j]){
+            const footOil=e.oilResidue[j]||0;oil+=footOil*.5;oilPeak=Math.max(oilPeak,footOil*.6);
             const sole=Math.max(0,e.temperature[j]-65)*.50;
             peak=Math.max(peak,sole);sum+=sole;
             cold+=Math.max(0,-e.temperature[j])*.45;
           }
         }
       }
-      return {heat:Math.floor(peak*.013+sum/pixels.length*.080),cold:cold/pixels.length,submerged:eyes>0&&blocked===eyes};
+      return {oil:Math.min(100,Math.round(oilPeak*.24+oil/pixels.length)),heat:Math.floor(peak*.013+sum/pixels.length*.080),cold:cold/pixels.length,submerged:eyes>0&&blocked===eyes};
     }
     seekRefuge(a){
       const measure=sample=>a.condition==='air' ? Number(sample.submerged) :
-        a.condition==='cold' ? sample.cold : sample.heat;
+        a.condition==='cold' ? sample.cold : a.condition==='oil' ? sample.oil : sample.heat;
       let best=measure(this.environment(a,this.tick)),target=null;
       const swim=this.engine.materialProperties[this.read(a.x,a.y)].transport==='liquid';
       const directions=[[a.heading,0],[-a.heading,0]];
@@ -442,20 +492,28 @@
       this.engine.step();
       this.step(before);
     }
+    oilDamage(a,dose){
+      a.oilExposure=clamp(Math.round(dose),0,100);
+      const limit=a.type==='fish'?15:18;
+      const increase=dose>65?3:dose>35?2:this.tick%2;
+      a.oilStress=clamp((a.oilStress||0)+(dose>limit?increase:dose<8?-2:-1),0,100);
+      return a.oilStress>=70 && this.tick%2===0?2:0;
+    }
     survive(a,before,priorTick){
       const now=this.environment(a,priorTick);
       const heat=Math.max(now.heat,before?.heat||0);
       const cold=Math.max(now.cold,before?.cold||0);
       const submerged=now.submerged && (before?.submerged??true);
+      const oil=this.oilDamage(a,Math.max(now.oil,before?.oil||0));
       const coldLoad=cold>(a.type==='pollinator'?2:5);
       a.chill=clamp(a.chill+(coldLoad?Math.min(7,Math.ceil(cold/10)):-3),0,90);
       a.breath=clamp(a.breath+(submerged?-1:4),0,90);
-      a.condition=heat?'heat':submerged&&a.breath<80?'air':a.chill>=45?'cold':'normal';
-      const damage=heat + (a.breath===0?3:0) + (a.chill>=60?2:0);
+      a.condition=heat?'heat':submerged&&a.breath<80?'air':a.chill>=45?'cold':a.oilStress>=35?'oil':'normal';
+      const damage=heat + oil + (a.breath===0?3:0) + (a.chill>=60?2:0);
       a.hurtTicks=damage?8:Math.max(0,a.hurtTicks-1);
       a.health-=damage;
-      if(a.health<=0){this.retire(a,heat?'heat':!a.breath?'air':'cold');return false;}
-      if(!damage && a.chill===0 && a.breath===90 && a.energy>=65 && this.tick%45===0)a.health=Math.min(100,a.health+1);
+      if(a.health<=0){this.retire(a,heat?'heat':!a.breath?'air':a.chill>=60?'cold':'oil');return false;}
+      if(!damage && a.oilStress<20 && a.chill===0 && a.breath===90 && a.energy>=65 && this.tick%45===0)a.health=Math.min(100,a.health+1);
       return true;
     }
     step(before){
@@ -474,8 +532,9 @@
       for(let i=0;i<living.length;i++){
         const a=living[i];
         if(a.type==='fish'){
-          const heat=Math.max(before[i]?.heat||0,this.environment(a,this.tick-1).heat);
-          window.MatterAquatic.step(this,a,heat);continue;
+          const now=this.environment(a,this.tick-1);
+          const heat=Math.max(before[i]?.heat||0,now.heat);
+          window.MatterAquatic.step(this,a,heat,Math.max(before[i]?.oil||0,now.oil));continue;
         }
         if(this.survive(a,before?.[i],this.tick-1) && (this.tick+a.id)%(9-a.genes.agility)===0)this.moveAgent(a);
       }
@@ -490,12 +549,12 @@
       return {population:this.agents.length,grazers:this.agents.filter(a=>a.type==='grazer').length,pollinators:this.agents.filter(a=>a.type==='pollinator').length,residents:this.agents.filter(a=>a.type==='resident').length,powered:this.devices.filter(d=>(d.type==='heater'||d.type==='pump')&&this.hasPower(d)).length,devices:this.devices.length,homes:this.homes.length,births:this.counters.births,stock:this.stock,budget:this.budget,discoveries:this.seen.size,stage:this.completed.size};
     }
     snapshot(){
-      return copy({version:2,mode:this.mode,seed:this.seed,width:this.width,height:this.height,randomState:this.randomState,tick:this.tick,nextId:this.nextId,budget:this.budget,stock:this.stock,
+      return copy({version:3,mode:this.mode,seed:this.seed,width:this.width,height:this.height,randomState:this.randomState,tick:this.tick,nextId:this.nextId,budget:this.budget,stock:this.stock,
         agents:this.agents,devices:this.devices,homes:this.homes,nectarSites:[...this.nectarSites],counters:this.counters,seen:[...this.seen],completed:[...this.completed],event:this.event});
     }
     restore(data){
       const bad=()=>{throw new Error('存档中的工程、生态或模式数据无效');};
-      if(!data||![1,2].includes(data.version)||data.width!==this.width||data.height!==this.height||!modes.some(m=>m.id===data.mode)||!safeInt(data.seed)||!safeInt(data.tick)||!safeInt(data.randomState)||!safeInt(data.nextId,1)||!safeInt(data.stock))bad();
+      if(!data||![1,2,3].includes(data.version)||data.width!==this.width||data.height!==this.height||!modes.some(m=>m.id===data.mode)||!safeInt(data.seed)||!safeInt(data.tick)||!safeInt(data.randomState)||!safeInt(data.nextId,1)||!safeInt(data.stock))bad();
       if(data.mode==='survival'?!safeInt(data.budget):data.budget!==null)bad();
       if(!Array.isArray(data.agents)||data.agents.length>maxAgents||!Array.isArray(data.devices)||data.devices.length>maxDevices||!Array.isArray(data.homes)||data.homes.length>maxHomes)bad();
       if(data.version===1){
@@ -504,6 +563,9 @@
       if(data.version===2 && data.counters && data.counters.saltDeaths===undefined &&
          !data.agents.some(a=>a?.type==='fish'||a?.condition==='salt')){
         data={...data,counters:{...data.counters,saltDeaths:0}};
+      }
+      if(data.version<3){
+        data={...data,agents:data.agents.map(a=>({...a,oilStress:0,oilExposure:0})),counters:{...data.counters,oilDeaths:0}};
       }
       const ids=new Set();
       for(const o of [...data.agents,...data.devices,...data.homes]){
@@ -515,7 +577,7 @@
       for(const d of data.devices)if(!deviceTypes.has(d.type)||typeof d.powered!=='boolean')bad();
       if(!data.counters||flags.some(k=>!safeInt(data.counters[k])))bad();
       if(ecologyCounters.reduce((total,k)=>total+data.counters[k],0)>data.counters.deaths)bad();
-      for(const a of data.agents)if(!safeInt(a.health,1,100)||!safeInt(a.breath,0,90)||!safeInt(a.chill,0,90)||!safeInt(a.hurtTicks,0,8)||!['normal',...causes].includes(a.condition))bad();
+      for(const a of data.agents)if(!safeInt(a.oilStress,0,100)||!safeInt(a.oilExposure,0,100)||!safeInt(a.health,1,100)||!safeInt(a.breath,0,90)||!safeInt(a.chill,0,90)||!safeInt(a.hurtTicks,0,8)||!['normal',...causes].includes(a.condition))bad();
       for(const a of data.agents)if(a.type==='fish'&&(!safeInt(a.saltStress,0,100)||!safeInt(a.salinity,0,100)))bad();
       if(!Array.isArray(data.nectarSites)||data.nectarSites.length>this.width*this.height||data.nectarSites.some(s=>!Array.isArray(s)||s.length!==2||!safeInt(s[0],0,this.width*this.height-1)||!safeInt(s[1],data.tick+1,data.tick+96))||new Set(data.nectarSites.map(s=>s[0])).size!==data.nectarSites.length)bad();
       const validIds=(items,allowed)=>Array.isArray(items)&&items.length<=allowed.length&&new Set(items).size===items.length&&items.every(id=>allowed.includes(id));

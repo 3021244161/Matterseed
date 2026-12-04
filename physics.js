@@ -38,7 +38,8 @@
       return Object.freeze({
         density,
         mass: density,
-        gravity: !gas,
+        gravity: !gas && id !== 201,
+        fixed: id === 201,
         transport: gas ? 'gas' : fluid ? 'liquid' : phase === 1 ? 'grain' : 'cohesive',
         viscosity: !fluid ? 0 : id === 9 ? 0.87 : id === 15 ? 0.92 : oil ? 0.4 : water ? 0.06 : 0.57,
         spawnTemperature,
@@ -180,16 +181,22 @@
       plantStress: new Uint8Array(n),
       burialAge: new Uint16Array(n),
       organicOrigin: new Uint8Array(n),
+      oilResidue: new Uint8Array(n),
     };
     for (let i = 0; i < n; i++) {
       const p = properties[cells[i]];
       fields.temperature[i] = p.spawnTemperature;
       fields.moisture[i] = p.initialMoisture;
+      if (cells[i] === 11) fields.oilResidue[i] = 100;
     }
     return fields;
   }
   function rebuild(e) {
     e.light = new Uint8Array(e.cells.length);
+    e.skyLight = new Uint8Array(e.cells.length);
+    e.emittedLight = new Uint8Array(e.cells.length);
+    e.incidentLight = new Uint8Array(e.cells.length);
+    e.lightFronts = Array.from({ length: 101 }, () => []);
     e.lightDirty = new Uint8Array(e.width).fill(1);
     e.magnets = new Set();
     e.iron = new Set();
@@ -228,6 +235,7 @@
     'plantStress',
     'burialAge',
     'organicOrigin',
+    'oilResidue',
   ];
   function exchange(e, a, b) {
     for (const key of movingFields) {
@@ -251,22 +259,23 @@
     }
   }
   function updateLight(e) {
+    let changed = false;
     const { cells, light, width, materialProperties: props } = e;
     for (let x = 0; x < width; x++) {
       if (!e.lightDirty[x]) continue;
+      changed = true;
       e.lightDirty[x] = 0;
       let incident = 100;
       for (let i = x; i < cells.length; i += width) {
         const p = props[cells[i]];
-        const emission = e.burning[i] ? 94 : p.emission;
-        light[i] = Math.max(incident, emission);
-        incident = Math.max(Math.round(incident * p.transmission), emission);
+        e.skyLight[i] = incident;
+        incident = Math.round(incident * p.transmission);
         const leaf = e.foliage?.layers.size && e.foliage.at(i);
-        if (leaf)
-          incident = Math.max(Math.round(incident * props[leaf.id].transmission), leaf.burning ? 94 : 0);
+        if (leaf) incident = Math.round(incident * props[leaf.id].transmission);
         if (incident < 5 && cells[i]) incident = 0;
       }
     }
+    if (changed) window.MatterFields.illumination(e);
   }
   function wetAndCorrode(e) {
     const { cells, moisture, width: w, materialProperties: props } = e;

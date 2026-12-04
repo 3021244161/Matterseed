@@ -185,6 +185,7 @@
 198|风蚀岩|Windstone|stone|veined|ochre|长期风蚀留下弯曲纹路，和石英相遇会形成回声晶核。
 199|回声晶|Echo crystal|lumina|prism|plum|从风蚀岩裂隙生出的幻想晶体，与光晶会合能生成共鸣石。
 200|共鸣石|Resonance stone|lumina|geode|lilac|凝结多种晶体特性的终点矿物，接触夜露可重新释放光尘。
+201|墙|Wall|crafted|brick|lilac|固定在绘制位置的建筑材料。只有墙可以悬空固定，擦除后由它承托的材料会重新受力。
 `.trim().split('\n');
 
   const materials = entries.map(line => {

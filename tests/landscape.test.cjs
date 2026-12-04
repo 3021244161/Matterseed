@@ -58,7 +58,7 @@ test('only the floating-island preset supplies five editable native anchor cells
       assert.equal(scene.supportAnchors.length,5);
       assert.equal(new Set(scene.supportAnchors.map(a=>a.index)).size,5);
       for(const a of scene.supportAnchors){
-        assert.ok([3,4,8].includes(a.id));assert.equal(scene.cells[a.index],a.id);assert.equal(scene.colors[a.index],a.color);
+        assert.equal(a.id,201);assert.equal(scene.cells[a.index],a.id);assert.equal(scene.colors[a.index],a.color);
       }
       assert.deepEqual(generate('valley',w,h,seed).supportAnchors,[]);
     }

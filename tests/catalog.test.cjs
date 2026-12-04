@@ -12,8 +12,8 @@ require('../sprites.js');
 const {materials,reactions,feedstocks} = window.MatterCatalog;
 const {elements,recipes,Engine} = window.MatterSim;
 
-test('200 selectable specimens have distinct names, permanent IDs and described uses', () => {
-  assert.equal(elements.length-1,200);
+test('201 selectable specimens have distinct names, permanent IDs and described uses', () => {
+  assert.equal(elements.length-1,201);
   const names = new Set(), englishNames = new Set();
   for (let id=1;id<elements.length;id++) {
     const m=elements[id];
@@ -25,8 +25,8 @@ test('200 selectable specimens have distinct names, permanent IDs and described 
     assert.match(m.color,/^#[a-f\d]{6}$/i);
     names.add(m.name);englishNames.add(m.english.toLowerCase());
   }
-  assert.equal(names.size,200);assert.equal(englishNames.size,200);
-  assert.deepEqual(materials.map(m=>m.id),Array.from({length:148},(_,i)=>i+53));
+  assert.equal(names.size,201);assert.equal(englishNames.size,201);
+  assert.deepEqual(materials.map(m=>m.id),Array.from({length:149},(_,i)=>i+53));
   assert.ok(new Set(materials.map(m=>m.shape)).size>=40);
   for (const m of materials) {
     assert.ok([0,1,2,3].includes(m.motion) && Number.isInteger(m.density) && m.density>0,m.name);
@@ -57,7 +57,7 @@ test('unique reagent pairs produce declared products and connect every specimen 
     results.add(r.output);
   }
   assert.ok(results.size>=120);
-  assert.deepEqual(materials.filter(m=>!involved.has(m.id)).map(m=>m.name),[]);
+  assert.deepEqual(materials.filter(m=>m.id!==201 && !involved.has(m.id)).map(m=>m.name),[]);
 });
 
 test('natural minerals and native seeds let players reach every crafted product without a circular dependency', () => {
@@ -71,7 +71,7 @@ test('natural minerals and native seeds let players reach every crafted product 
       }
     }
   }while(seen.size!==priorSize);
-  assert.deepEqual(materials.filter(m=>!seen.has(m.id)).map(m=>m.name),[]);
+  assert.deepEqual(materials.filter(m=>m.id!==201 && !seen.has(m.id)).map(m=>m.name),[]);
 });
 
 test('only germination, maturation and reproductive products follow the growth control', () => {
@@ -141,10 +141,10 @@ function rasterCanvas() {
   return canvas;
 }
 
-test('all 200 material icons and the brand mark draw distinct, transparent pixel designs', () => {
+test('all 201 material icons and the brand mark draw distinct, transparent pixel designs', () => {
   global.document={createElement:rasterCanvas};
   const digests=new Map();
-  for(let id=1;id<=200;id++) {
+  for(let id=1;id<=201;id++) {
     const image=window.MatterArt.sprite(id);
     assert.ok(!digests.has(image),'identical images for IDs '+digests.get(image)+' and '+id);
     digests.set(image,id);

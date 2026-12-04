@@ -23,6 +23,9 @@
       if (this.motion[id] === POWDER && e.occupiedSurface?.[index]) return false;
       if (!other) return true;
       if (e.foliage?.accepts(index, id)) return true;
+      // Closely packed mud and silt bear fine earth. A small density
+      // difference does not drive grains through a viscous sediment bed.
+      if ((other === 15 || other === 133) && e.support?.isSoil(id)) return false;
       if (id === other || (this.motion[other] !== LIQUID && this.motion[other] !== GAS)) return false;
       return e.materialProperties[id].density > e.materialProperties[other].density;
     }
@@ -231,6 +234,39 @@
         if (this.rise(index, id)) return true;
         if (
           below < cells.length &&
+          e.support?.isSoil(id) &&
+          this.motion[cells[below]] === POWDER &&
+          e.materialProperties[cells[below]].density < e.materialProperties[id].density
+        ) {
+          // In a submerged one-cell crevice there may be no sideways escape.
+          // Let the high-density grain and the buoyant grain exchange one real
+          // cell, including when the light grain has reached the bed.
+          const waterFaces = [
+            index - w,
+            x > 0 ? index - 1 : -1,
+            x + 1 < w ? index + 1 : -1,
+            x > 0 ? below - 1 : -1,
+            x + 1 < w ? below + 1 : -1,
+          ];
+          if (
+            waterFaces.some(
+              (j) =>
+                j >= 0 &&
+                this.motion[cells[j]] === LIQUID &&
+                this.lighterGrain(cells[below], cells[j]) &&
+                e.materialProperties[id].density > e.materialProperties[cells[j]].density,
+            )
+          ) {
+            e.swap(index, below);
+            return true;
+          }
+          let mass = e.materialProperties[id].density;
+          for (let up = index - w; up >= 0 && e.support.isSoil(cells[up]); up -= w)
+            mass += e.materialProperties[cells[up]].density;
+          this.pressSurface(x, Math.floor(below / w), mass);
+        }
+        if (
+          below < cells.length &&
           this.motion[cells[below]] === LIQUID &&
           this.lighterGrain(id, cells[below])
         ) {
@@ -243,10 +279,23 @@
       }
       const first = side === 0 ? -1 : 1;
       if (below < cells.length) {
+        // Damp earth and unfired clay can keep a short steep slope under
+        // compression. A side wall or an overhead tile supplies no tension:
+        // the straight-down move above always wins in an unsupported column.
+        const drop = id === 22 ? 2 : id === 4 || id === 37 ? (e.moisture[index] >= 65 ? 2 : 1) : 1;
         for (let direction = first, k = 0; k < 2; k++, direction = -direction) {
           if (x + direction < 0 || x + direction >= w) continue;
           const lateral = index + direction;
           if ((cells[lateral] === id || this.canSink(id, lateral)) && this.canSink(id, lateral + w)) {
+            let steep = true;
+            for (let step = 2; step <= drop; step++) {
+              const probe = lateral + step * w;
+              if (probe >= cells.length || !this.canSink(id, probe)) {
+                steep = false;
+                break;
+              }
+            }
+            if (!steep) continue;
             e.swap(index, lateral + w);
             return true;
           }

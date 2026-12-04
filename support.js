@@ -7,8 +7,10 @@
   const STONE = 1,
     TIMBER = 2,
     ICE = 3;
+  const earth = new Set([4, 22, 37, 41, 66, 132, 153, 154, 155]);
+  const WALL = 201;
   class Solver {
-    constructor(engine, motion, anchors = []) {
+    constructor(engine, motion) {
       this.e = engine;
       this.motion = motion;
       const props = engine.materialProperties;
@@ -22,7 +24,6 @@
         // wooden raft bonds sideways to the stone wall of its container.
         this.family[id] = frozen ? ICE : p.density <= 6 || id === 5 ? TIMBER : STONE;
       }
-      this.anchors = new Map(anchors.map((a) => [a.index, a]));
       const n = engine.cells.length;
       this.labels = new Int32Array(n);
       this.queue = new Int32Array(n);
@@ -31,6 +32,33 @@
       this.shiftTick = new Uint32Array(n);
       this.shift = new Int8Array(n);
       this.rebuild();
+    }
+    isSoil(id) {
+      return earth.has(id);
+    }
+    wakeSoil() {
+      const e = this.e;
+      for (let i = 0; i < e.cells.length; i++)
+        if (earth.has(e.cells[i])) {
+          e.active[i] = 1;
+          e.hasWork = true;
+        }
+    }
+    wakeSoilFan(i) {
+      const e = this.e,
+        w = e.width,
+        x = i % w;
+      // The finite angle-of-repose check can see at most three cells down.
+      for (let row = i - w, depth = 0; row >= 0 && depth < 3; row -= w, depth++) {
+        if (x > 0 && earth.has(e.cells[row - 1])) {
+          e.active[row - 1] = 1;
+          e.hasWork = true;
+        }
+        if (x + 1 < w && earth.has(e.cells[row + 1])) {
+          e.active[row + 1] = 1;
+          e.hasWork = true;
+        }
+      }
     }
     rebuild() {
       this.dirty = true;
@@ -53,6 +81,7 @@
     changed(i, old, id) {
       if (this.family[old] || this.family[id]) this.dirty = true;
       if (old === id) return;
+      if (earth.has(old) || this.family[old]) this.wakeSoilFan(i);
       const wasLiquid = this.motion[old] === LIQUID,
         nowLiquid = this.motion[id] === LIQUID;
       if (wasLiquid) this.counts[old]--;
@@ -61,6 +90,8 @@
     }
     exchanged(from, to, oldFrom, oldTo) {
       if (!this.moving && (this.family[oldFrom] || this.family[oldTo])) this.dirty = true;
+      if (earth.has(oldFrom) || this.family[oldFrom]) this.wakeSoilFan(from);
+      if (earth.has(oldTo) || this.family[oldTo]) this.wakeSoilFan(to);
     }
     materialAt(i) {
       const e = this.e,
@@ -70,13 +101,6 @@
         if (leaf && this.family[leaf.id]) return leaf.id;
       }
       return id;
-    }
-    validAnchor(i) {
-      const a = this.anchors.get(i),
-        e = this.e;
-      const cover = a && e.foliage?.at(i);
-      if (cover && a.id === cover.id) return !cover.created && cover.color === a.color;
-      return !!a && !e.created[i] && e.cells[i] === a.id && e.colors[i] === a.color;
     }
     neighbors(i, family, visit) {
       const e = this.e,
@@ -131,7 +155,7 @@
           const i = queue[head];
           mass += e.materialProperties[this.materialAt(i)].density;
           onFloor = onFloor || i >= n - w;
-          if (this.anchors.size && !anchor) anchor = this.validAnchor(i);
+          if (cells[i] === WALL) anchor = true;
           this.neighbors(i, f, include);
         }
         if (anchor || (onFloor && mass >= tail * this.maxLiquidDensity)) continue;
@@ -204,6 +228,7 @@
         include(at + w);
       }
       const lake = {
+        id,
         y: most ? surface : highest,
         minX,
         maxX,
@@ -263,13 +288,51 @@
     shiftAt(originalIndex) {
       return this.shiftTick[originalIndex] === this.e.tick ? this.shift[originalIndex] : 0;
     }
+    deckLoad(body) {
+      const e = this.e,
+        w = e.width;
+      body.cargo = new Set();
+      const cargo = (id) => earth.has(id) || this.motion[id] === LIQUID;
+      const toes = body.top.filter((i) => i >= w && cargo(e.cells[i - w]));
+      if (!toes.length) return 0;
+      // The surrounding reservoir supports a hull from below. A separate
+      // puddle of dense slurry resting above it presses on the deck, even if
+      // the entire raft is underwater. Ambient reservoir water is not cargo.
+      const lakes = new Set();
+      const wet = (i) => {
+        if (i >= 0 && i < e.cells.length && this.motion[e.cells[i]] === LIQUID) lakes.add(this.liquid(i));
+      };
+      for (const i of body.bottom) {
+        wet(i + w);
+        const x = i % w;
+        if (x > 0 && !this.owns(body, this.labels[i - 1])) wet(i - 1);
+        if (x + 1 < w && !this.owns(body, this.labels[i + 1])) wet(i + 1);
+      }
+      let total = 0;
+      const reservoirPhases = new Set([...lakes].map((l) => l.id));
+      for (const i of toes) {
+        const x = i % w;
+        for (let at = i - w; at >= 0 && cargo(e.cells[at]); at -= w) {
+          // Redistributing reservoir water across the upper edge is ordinary
+          // hydrostatic flow. Only a different liquid phase is deck cargo.
+          if (this.motion[e.cells[at]] === LIQUID && reservoirPhases.has(e.cells[at])) break;
+          const y = Math.floor(at / w);
+          let displaced = 0;
+          for (const lake of lakes)
+            if (y >= lake.y && x >= lake.minX && x <= lake.maxX) displaced = Math.max(displaced, lake.rho);
+          total += Math.max(0, e.materialProperties[e.cells[at]].density - displaced);
+          body.cargo.add(at);
+        }
+      }
+      return total;
+    }
     loadedBodies() {
       const e = this.e,
         w = e.width,
         n = e.cells.length,
         parts = this.bodies;
       for (const body of parts) {
-        body.load = 0;
+        body.load = this.deckLoad(body);
         body.moved = 0;
         body.buoyHere = undefined;
       }
@@ -384,6 +447,7 @@
           mass: g.mass,
           load: g.load,
           rho: (g.mass + g.load) / members.length,
+          cargo: new Set(g.parts.flatMap((p) => [...p.cargo])),
           edge: g.parts.flatMap((p) => p.edge),
           top: g.parts.flatMap((p) => p.top).filter((i) => !ids.has(this.labels[i - w])),
           bottom: g.parts.flatMap((p) => p.bottom).filter((i) => !ids.has(this.labels[i + w])),
@@ -439,6 +503,11 @@
       let down = true,
         up = true;
       const blocks = (j, downward) => {
+        if (!downward && body.cargo?.has(j)) {
+          do {
+            j -= w;
+          } while (j >= 0 && body.cargo.has(j));
+        }
         if (j < 0 || j >= n) return true;
         if (this.owns(body, labels[j]) || !e.cells[j]) return false;
         const state = this.motion[this.materialAt(j)];
@@ -476,6 +545,9 @@
         members = body.members,
         w = e.width,
         delta = dir * w;
+      const carried = body.cargo?.size
+        ? [...new Set([...members, ...body.cargo])].sort((a, b) => a - b)
+        : members;
       if (dir > 0)
         for (const i of body.bottom) {
           const j = i + w;
@@ -487,18 +559,26 @@
         // Moving the leading face first sends the displaced particle to the
         // trailing face of its vertical run. e.swap transports every field.
         const move = (i) => {
-          if (!e.foliage?.moveLeaf(i, i + delta)) e.swap(i, i + delta);
+          if (body.cargo?.has(i) || !e.foliage?.moveLeaf(i, i + delta)) e.swap(i, i + delta);
         };
         if (dir > 0) {
-          for (let k = members.length - 1; k >= 0; k--) move(members[k]);
+          for (let k = carried.length - 1; k >= 0; k--) move(carried[k]);
         } else {
-          for (let k = 0; k < members.length; k++) move(members[k]);
+          for (let k = 0; k < carried.length; k++) move(carried[k]);
         }
       } finally {
         this.moving = false;
       }
       const pieces = body.parts || [body];
       for (const part of pieces) {
+        if (part.cargo.size) {
+          for (const i of part.cargo) {
+            const original = i - part.moved * w;
+            this.shiftTick[original] = e.tick;
+            this.shift[original] = part.moved + dir;
+          }
+          part.cargo = new Set([...part.cargo].map((i) => i + delta));
+        }
         for (let k = 0; k < part.members.length; k++) {
           const original = part.members[k] - part.moved * w;
           this.shiftTick[original] = e.tick;
@@ -511,6 +591,7 @@
           for (let k = 0; k < face.length; k++) face[k] += delta;
       }
       if (body.parts) {
+        body.cargo = new Set(body.parts.flatMap((p) => [...p.cargo]));
         for (const array of [body.members, body.bottom, body.top, body.edge])
           for (let k = 0; k < array.length; k++) array[k] += delta;
       }

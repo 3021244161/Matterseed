@@ -14,12 +14,12 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ARCHIVE = "Matterseed-1.2.0-web.zip"
+ARCHIVE = "Matterseed-1.3.0-web.zip"
 RUNTIME = (
     "index.html", "style.css", "assets/icons.js", "sprites.js", "landscape.js",
-    "catalog.js", "physics.js", "fluids.js", "support.js", "foliage.js", "thermal.js", "botany.js", "geology.js", "engine.js", "aquatic.js", "electricity.js", "occupants.js", "systems.js", "seeds.js", "workbench.js",
+    "catalog.js", "fields.js", "pollution.js", "physics.js", "fluids.js", "support.js", "foliage.js", "thermal.js", "botany.js", "geology.js", "engine.js", "aquatic.js", "electricity.js", "occupants.js", "systems.js", "seeds.js", "assets/html2canvas.min.js", "captures.js", "workbench.js",
 )
-FILES = (*RUNTIME, "assets/feather-license.txt", "docs/部署与运行.md")
+FILES = (*RUNTIME, "assets/feather-license.txt", "assets/html2canvas-license.txt", "tools/local_server.py", "tools/inspect_capture.cjs", "docs/部署与运行.md")
 RESOURCE_TAGS = {
     "script": ("src",), "link": ("href",), "img": ("src",), "source": ("src",),
     "iframe": ("src",), "video": ("src", "poster"), "audio": ("src",), "object": ("data",),
@@ -76,7 +76,13 @@ def validate_runtime(payload):
         elif name.endswith(".css"):
             references = [m.group(1) or m.group(2) for m in CSS_URL.finditer(source)]
         elif name.endswith(".js"):
-            network = NETWORK.search(source)
+            if name == "assets/html2canvas.min.js":
+                if hashlib.sha256(payload[name]).hexdigest() != "e87e550794322e574a1fda0c1549a3c70dae5a93d9113417a429016838eab8cb":
+                    raise ValueError("离线截图依赖校验失败")
+                continue
+            # Only this one call site can communicate with the local capture archive.
+            checked = re.sub(r"\bfetch\s*\(\s*api\s*\+\s*suffix\s*,", "local_request(", source, count=1) if name == "captures.js" else source
+            network = NETWORK.search(checked)
             if network:
                 raise ValueError(f"{name} 包含在线请求入口 {network.group()}")
             references = JS_LOAD.findall(source)

@@ -72,6 +72,21 @@ test('a real shore pier supports a loaded span until it is cut',()=>{
   assert.equal(top(e,5,26),e.height-2);
 });
 
+test('submerged slurry loads a thin deck by its excess density; connected water adds no cargo load',()=>{
+  for(const [height,mud,expected] of [[1,false,-1],[1,true,1],[5,true,-1]]){
+    const e=basin(),first=31,left=28,right=46,y=32;
+    for(let yy=y;yy<y+height;yy++)for(let x=left;x<=right;x++)e.write(yy*e.width+x,5);
+    if(mud){
+      for(let x=left;x<left+17;x++)e.write((y-1)*e.width+x,15);
+      e.write((y-1)*e.width+right-1,37);
+    }
+    const water=count(e,2),slurry=count(e,15),earth=count(e,37),foot=y*e.width+first;
+    e.step();
+    assert.equal(e.support.shiftAt(foot),expected,JSON.stringify({height,mud}));
+    assert.equal(count(e,2),water);assert.equal(count(e,15),slurry);assert.equal(count(e,37),earth);
+  }
+});
+
 test('the default floating-island lake carries a rider down with its overloaded tagged raft and replays a loaded saved branch',()=>{
   global.document={createElement:canvas};
   const scene=window.MatterLandscape.generate('hanging',416,232,1729);

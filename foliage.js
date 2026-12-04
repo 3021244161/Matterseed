@@ -18,6 +18,7 @@
     'plantStress',
     'burialAge',
     'organicOrigin',
+    'oilResidue',
   ];
   const limits = [
     [0, 255],
@@ -32,6 +33,7 @@
     [0, 255],
     [0, 65535],
     [0, 2],
+    [0, 100],
   ];
   const active = (e, i) => {
     e.frameDirty = true;
@@ -39,6 +41,7 @@
     e.lightDirty[i % e.width] = 1;
     e.active[i] = e.cells[i] ? 1 : 0;
     e.wake(i);
+    e.pollution?.touch(i);
   };
   class Layer {
     constructor(engine) {
@@ -78,8 +81,23 @@
       return id !== 0 && (t === 'liquid' || t === 'gas');
     }
     accepts(i, id) {
+      const e = this.e;
+      let sift = false;
+      if (i >= 0 && i < e.cells.length && isLeaf(e.cells[i]) && e.support?.isSoil(id)) {
+        const below = i + e.width;
+        if (below < e.cells.length) {
+          const lower = e.cells[below];
+          // A loose canopy lets grains sift. A leaf lying flat on packed
+          // earth already occupies its pore and has no lower outlet.
+          sift = !lower || isLeaf(lower) || (this.mobile(lower) && lower !== 15 && lower !== 133);
+        }
+      }
       return (
-        i >= 0 && i < this.e.cells.length && isLeaf(this.e.cells[i]) && this.mobile(id) && !this.layers.has(i)
+        i >= 0 &&
+        i < this.e.cells.length &&
+        isLeaf(this.e.cells[i]) &&
+        (this.mobile(id) || sift) &&
+        !this.layers.has(i)
       );
     }
     record(i) {
@@ -122,7 +140,17 @@
       }
     }
     beforeSwap(from, to) {
-      if (this.accepts(to, this.e.cells[from])) {
+      const e = this.e;
+      if (this.layers.has(to) && isLeaf(e.cells[from]) && !this.layers.has(from)) {
+        // The carrier can be swapped in either direction. If its origin contains
+        // another hidden leaf, park the exposed leaf before moving the carrier;
+        // the origin will reveal its own leaf when it is emptied.
+        this.layers.set(from, this.record(from));
+        this.clearVisible(from);
+      } else if (
+        this.accepts(to, e.cells[from]) ||
+        (this.layers.has(from) && isLeaf(e.cells[to]) && !this.layers.has(to))
+      ) {
         this.layers.set(to, this.record(to));
         this.clearVisible(to);
       }
@@ -249,6 +277,7 @@
         leaf.growthAge = 0;
         leaf.plantKind = 0;
         leaf.plantStress = 0;
+        leaf.oilResidue = 0;
         e.support.dirty = true;
         active(e, i);
       }
@@ -262,8 +291,12 @@
         id = hidden?.id || e.cells[from];
       if (!isLeaf(id) || this.layers.has(to)) return false;
       const carrier = e.cells[to];
-      if (!hidden && !this.mobile(carrier)) return false;
-      if (carrier && !this.mobile(carrier)) return false;
+      // During a validated rigid translation an earlier leaf in this same
+      // vertical run may have just left behind loose soil. Move the next leaf
+      // into its pore while retaining the actual soil parcel and both leaves.
+      const porousCarrier = this.mobile(carrier) || !!e.support?.isSoil(carrier);
+      if (!hidden && !porousCarrier) return false;
+      if (carrier && !porousCarrier) return false;
       const leaf = hidden || this.record(from);
       if (hidden && e.materialProperties[e.cells[from]].transport === 'cohesive') {
         // Frozen or solidified coating travels with the branch carrying it.
@@ -295,7 +328,7 @@
       for (const row of rows) {
         if (
           !Array.isArray(row) ||
-          (row.length !== 13 && row.length !== 3 + fields.length) ||
+          (row.length !== 13 && row.length !== 15 && row.length !== 3 + fields.length) ||
           !row.every(Number.isInteger)
         )
           bad();

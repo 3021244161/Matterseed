@@ -35,7 +35,7 @@ function memoryCanvas() {
 }
 
 test('each paintable material has an ID, properties and at least one described use', () => {
-  assert.equal(elements.length, 201);
+  assert.equal(elements.length, 202);
   for (const [i, element] of elements.entries()) {
     assert.equal(element.id, i);
     assert.ok(element.name && element.english && element.category && element.state && element.description);
@@ -263,6 +263,9 @@ test('floating-island waterfall circulates real lake water and resumes a determi
   for(let y=outlet.y;y<=outlet.y+8;y++){
     sim.paint(anchor.x+5,y,0,0,'erase');sim.paint(anchor.x+5,y,0,3);
   }
+  // The surrounding hillside includes granular soil. Fix the remote end of
+  // the sampling hood to an explicit wall, independently of that loose bed.
+  sim.paint(anchor.x+5,outlet.y+8,0,0,'erase');sim.paint(anchor.x+5,outlet.y+8,0,201);
   sim.step();
   assert.equal(sim.sample(outlet.x, outlet.y), 0);
 });

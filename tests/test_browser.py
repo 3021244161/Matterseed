@@ -18,6 +18,13 @@ from playwright.sync_api import sync_playwright, expect
 ROOT = Path(os.environ.get("MATTERSEED_WEB_ROOT", Path(__file__).resolve().parents[1]))
 
 
+def expected_palette_count(page):
+    # Historical release comparisons use the same harness. The wall joined in 1.3.
+    version=page.evaluate("document.querySelector('meta[name=application-version]')?.content || '1.0.0'")
+    major,minor=(int(v) for v in version.split(".")[:2])
+    return 201 if (major,minor)>=(1,3) else 200
+
+
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -66,7 +73,7 @@ class BrowserAcceptance(unittest.TestCase):
         self.pg.on("pageerror", lambda err: self.errors.append(str(err)))
         self.pg.set_default_timeout(5000)
         self.pg.goto(self.url)
-        expect(self.pg.locator("[data-material]")).to_have_count(200)
+        expect(self.pg.locator("[data-material]")).to_have_count(expected_palette_count(self.pg))
 
     def tearDown(self):
         self.ctx.close()
@@ -211,7 +218,7 @@ class BrowserAcceptance(unittest.TestCase):
 
     def test_05_file_offline_and_mobile_touch(self):
         self.pg.goto((ROOT/"index.html").as_uri())
-        expect(self.pg.locator("[data-material]")).to_have_count(200)
+        expect(self.pg.locator("[data-material]")).to_have_count(expected_palette_count(self.pg))
         self.ctx.set_offline(True)
         self.new();self.point(70,40)
         self.assertIn(1,decode_cells(self.snapshot()["engine"]))
@@ -220,7 +227,7 @@ class BrowserAcceptance(unittest.TestCase):
             pg=mobile.new_page();pg.on("pageerror",lambda err:self.errors.append(str(err)));pg.goto(self.url)
             self.assertEqual(pg.evaluate("document.documentElement.scrollWidth"),390)
             self.assertLess(pg.locator("#tools").bounding_box()["y"],600)
-            expect(pg.locator("[data-material]")).to_have_count(200)
+            expect(pg.locator("[data-material]")).to_have_count(expected_palette_count(pg))
             pg.locator("#play").tap()
             pg.locator('#world').tap(position={"x":140,"y":30})
             expect(pg.locator("#undo")).to_be_enabled()
@@ -314,7 +321,7 @@ class BrowserAcceptance(unittest.TestCase):
             self.point(170,60)
         saved=self.snapshot()
         self.assertTrue({"desiccate","earthmelt"}<=set(saved["discoveries"]))
-        self.assertEqual(saved["engine"]["version"],3)
+        self.assertEqual(saved["engine"]["version"],4)
         self.assertTrue(saved["engine"]["fields"])
         self.navigate("sandbox");self.click('[data-material="38"]');self.point(250,40)
         immediate=self.snapshot()
@@ -330,7 +337,7 @@ class BrowserAcceptance(unittest.TestCase):
         expect(self.pg.locator(".world-card")).to_have_count(1)
         self.click('[data-save-action="load"]');self.click("#confirm-load")
         upgraded=self.snapshot()
-        self.assertEqual(upgraded["version"],3)
+        self.assertEqual(upgraded["version"],4)
         self.assertEqual(legacy["engine"]["tick"],upgraded["engine"]["tick"])
         self.assertEqual(decode_cells(legacy["engine"]),decode_cells(upgraded["engine"]))
         self.assertTrue(upgraded["engine"]["fields"])
@@ -365,7 +372,7 @@ class BrowserAcceptance(unittest.TestCase):
         upgraded=self.snapshot()
         original=decode_cells(previous["engine"])
         self.assertEqual(original,decode_cells(upgraded["engine"]))
-        self.assertEqual(upgraded["engine"]["version"],3)
+        self.assertEqual(upgraded["engine"]["version"],4)
         self.navigate("sandbox");self.steps(70)
         moved=decode_cells(self.snapshot()["engine"])
         for material in [3,10]:

@@ -40,6 +40,7 @@
     let head = 0,
       tail = 1,
       brine = 0,
+      oilAmount = 0,
       foodStep = -1,
       found = false;
     q.queue[0] = start;
@@ -52,6 +53,7 @@
       for (; head < end; head++) {
         const i = q.queue[head];
         if (e.cells[i] === BRINE) brine++;
+        oilAmount += e.oilResidue[i];
         if (forage && !found && edible(e.foliage?.plantAt(i))) {
           found = true;
           foodStep = q.first[head];
@@ -76,7 +78,14 @@
       }
       if (head === tail) break;
     }
-    return { wet: true, salinity: Math.round((100 * brine) / tail), count: tail, brine, foodStep };
+    return {
+      wet: true,
+      oil: clamp(Math.round((oilAmount * 1.8) / tail), 0, 100),
+      salinity: Math.round((100 * brine) / tail),
+      count: tail,
+      brine,
+      foodStep,
+    };
   }
 
   const spawn = () => ({ saltStress: 0, salinity: 0 });
@@ -116,6 +125,7 @@
     let choice = -1,
       high = -Infinity;
     const turn = s.random();
+    const oilHere = Math.max(habitat.oil || 0, window.MatterPollution.exposure(e, a.x, a.y));
     for (let d = 0; d < 4; d++) {
       const n = e.neighbor(i, d);
       if (n < 0 || !wet(e.cells[n])) continue;
@@ -123,11 +133,20 @@
       let score = s.random() * 2;
       if (dx === a.heading) score += 1.15;
       if (!dx && turn < 0.34) score += 1.55;
-      if (a.energy < 98 && habitat.salinity < 35 && n === habitat.foodStep) score += 8;
-      if (habitat.salinity > 14) {
-        // Follow a local concentration gradient, not knowledge of the whole lake.
-        const neighbor = sample(e, n % e.width, Math.floor(n / e.width));
-        score += (habitat.salinity - neighbor.salinity) * 0.32;
+      const nx = n % e.width,
+        ny = Math.floor(n / e.width),
+        nearOil = window.MatterPollution.exposure(e, nx, ny);
+      if (a.energy < 98 && habitat.salinity < 35 && oilHere < 20 && nearOil < 24 && n === habitat.foodStep)
+        score += 8;
+      if (habitat.salinity > 14 || oilHere > 10 || a.oilStress > 15) {
+        // Both gradients use only water reachable from the fish. A cleaner
+        // salt pocket need not be safer when it also contains an oil film.
+        const neighbor = sample(e, nx, ny);
+        score +=
+          (habitat.salinity - neighbor.salinity) * 0.32 +
+          (oilHere - Math.max(nearOil, neighbor.oil || 0)) * 0.32;
+      } else if (nearOil > oilHere + 8) {
+        score -= (nearOil - oilHere) * 0.32;
       }
       if (score > high) {
         high = score;
@@ -164,7 +183,14 @@
     }
   }
   function breed(s, a) {
-    if (!s.engine.rules.growth || a.energy < 98 || a.cooldown || a.saltStress > 12 || s.agents.length >= 96)
+    if (
+      !s.engine.rules.growth ||
+      a.energy < 98 ||
+      a.cooldown ||
+      a.saltStress > 12 ||
+      a.oilStress > 12 ||
+      s.agents.length >= 96
+    )
       return;
     const other = s.agents.find(
       (b) =>
@@ -173,6 +199,7 @@
         !b.cooldown &&
         b.energy >= 88 &&
         b.saltStress <= 12 &&
+        b.oilStress <= 12 &&
         Math.abs(b.x - a.x) + Math.abs(b.y - a.y) <= 1 &&
         wet(s.read(b.x, b.y)),
     );
@@ -184,12 +211,14 @@
     s.counters.births++;
   }
 
-  function step(s, a, heatContact = 0) {
+  function step(s, a, heatContact = 0, oilContact = 0) {
     const e = s.engine,
       period = 9 - a.genes.agility,
       active = (s.tick + a.id) % period === 0;
     const habitat = sample(e, a.x, a.y, active && a.energy < 98);
     a.salinity = habitat.salinity;
+    const dose = Math.max(oilContact, habitat.oil || 0, window.MatterPollution.exposure(e, a.x, a.y));
+    const toxic = s.oilDamage(a, dose);
     const temp = e.temperature[a.y * e.width + a.x],
       concentrated = habitat.wet && habitat.salinity > 18;
     if (concentrated) {
@@ -207,7 +236,7 @@
     const air = a.breath === 0 ? 2 : 0,
       cold = a.chill >= 65 && s.tick % 2 === 0 ? 2 : 0;
     const salt = concentrated && a.saltStress >= 65 && s.tick % 2 === 0 ? (a.saltStress >= 90 ? 2 : 1) : 0;
-    const damage = heat + air + cold + salt;
+    const damage = heat + air + cold + salt + toxic;
     a.condition =
       heat || temp > 40
         ? 'heat'
@@ -215,16 +244,37 @@
           ? 'air'
           : a.chill >= 45
             ? 'cold'
-            : a.saltStress >= 15
-              ? 'salt'
-              : 'normal';
+            : a.oilStress >= 15 && a.oilStress >= a.saltStress
+              ? 'oil'
+              : a.saltStress >= 15
+                ? 'salt'
+                : 'normal';
     a.hurtTicks = damage ? 8 : Math.max(0, a.hurtTicks - 1);
     a.health -= damage;
     if (a.health <= 0) {
-      retire(s, a, heat ? 'heat' : air ? 'air' : cold ? 'cold' : 'salt');
+      const causes = [
+        ['heat', heat],
+        ['air', air],
+        ['cold', cold],
+        ['salt', salt],
+        ['oil', toxic],
+      ];
+      const [cause] = causes.reduce((largest, candidate) =>
+        candidate[1] > largest[1] ? candidate : largest,
+      );
+      retire(s, a, cause);
       return false;
     }
-    if (!damage && habitat.wet && a.salinity < 10 && a.saltStress === 0 && a.chill === 0 && s.tick % 36 === 0)
+    if (
+      !damage &&
+      habitat.wet &&
+      a.salinity < 10 &&
+      a.saltStress === 0 &&
+      a.oilStress === 0 &&
+      a.oilExposure < 8 &&
+      a.chill === 0 &&
+      s.tick % 36 === 0
+    )
       a.health = Math.min(100, a.health + 1);
     if (!habitat.wet) onLand(s, a);
     if (!active) return true;
@@ -293,7 +343,12 @@
   }
   function draw(ctx, a, tick) {
     for (const [dx, dy, key] of pose(a, tick)) {
-      ctx.fillStyle = a.saltStress >= 65 && key === 'b' ? '#b18b78' : palette[key];
+      ctx.fillStyle =
+        key === 'b' && a.oilStress >= 50
+          ? '#746e57'
+          : a.saltStress >= 65 && key === 'b'
+            ? '#b18b78'
+            : palette[key];
       ctx.fillRect(a.x + dx, a.y + dy, 1, 1);
     }
   }

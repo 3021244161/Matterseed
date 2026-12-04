@@ -34,6 +34,9 @@ test('a flower or foliage brush sows falling propagules; unsupported grains cann
 test('flower has a rooted seed, visible shoot, leaves and then a blossom at separate times',()=>{
   const {engine:e,events}=bed(),x=11,floor=17;
   for(let gx=0;gx<e.width;gx++)e.paint(gx,floor,0,37);
+  // Granular loam needs a real planter base; a single post cannot suspend an
+  // entire bed through the soil's side faces.
+  for(let gx=0;gx<e.width;gx++)e.paint(gx,floor+1,0,3);
   for(let y=floor+1;y<e.height;y++)e.paint(x,y,0,3);
   e.paint(x,2,0,38);
   const root=(floor-1)*e.width+x;

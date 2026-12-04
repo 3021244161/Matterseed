@@ -678,24 +678,51 @@
       }
     }
     context.putImageData(data,0,0);
-    const supportAnchors=[];
+    // Build visible wall masonry in the canonical grid, then sample it exactly
+    // like the terrain. The native coordinates are also used to migrate old,
+    // untouched island cores. Repainted soil can never become fixed on restore.
+    const masonry=new Map();
     for(const p of supportPoints){
-      const x=Math.min(width-1,Math.round(p.x*width/W));
-      const y=Math.min(height-1,Math.round(p.y*height/H));
-      let index=-1,best=Infinity,turfIndex=-1,turfDistance=Infinity;
-      const rx=Math.max(1,Math.ceil(5*width/W)),ry=Math.max(1,Math.ceil(5*height/H));
-      for(let yy=Math.max(0,y-ry);yy<=Math.min(height-1,y+ry);yy++){
-        for(let xx=Math.max(0,x-rx);xx<=Math.min(width-1,x+rx);xx++){
-          const i=yy*width+xx,distance=(xx-x)**2+(yy-y)**2;
-          if((cells[i]===3 || cells[i]===4) && distance<best){index=i;best=distance;}
-          else if(cells[i]===8 && distance<turfDistance){turfIndex=i;turfDistance=distance;}
+      let hit=-1,score=Infinity;
+      const px=Math.round(p.x),py=Math.round(p.y);
+      for(let y=Math.max(0,py-5);y<=Math.min(H-1,py+5);y++){
+        for(let x=Math.max(0,px-5);x<=Math.min(W-1,px+5);x++){
+          const i=y*W+x,id=sourceCells[i];
+          if(id!==3 && id!==4 && id!==8)continue;
+          const rank=(x-px)**2+(y-py)**2+(id===8?100:0)+((x%2||y%2)?250:0);
+          if(rank<score){hit=i;score=rank;}
         }
       }
-      // A very small islet can consist entirely of turf at this grid resolution.
-      if(index<0)index=turfIndex;
-      if(index>=0)supportAnchors.push({index,id:cells[index],color:colors[index]});
+      if(hit<0)continue;
+      const lx=Math.min(width-1,Math.round(p.x*width/W)),ly=Math.min(height-1,Math.round(p.y*height/H));
+      let previous=-1,previousScore=Infinity;
+      for(let yy=Math.max(0,ly-Math.ceil(5*height/H));yy<=Math.min(height-1,ly+Math.ceil(5*height/H));yy++){
+        for(let xx=Math.max(0,lx-Math.ceil(5*width/W));xx<=Math.min(width-1,lx+Math.ceil(5*width/W));xx++){
+          const j=yy*width+xx,id=cells[j];
+          if(![3,4,8].includes(id))continue;
+          const rank=(xx-lx)**2+(yy-ly)**2+(id===8?100000:0);
+          if(rank<previousScore){previous=j;previousScore=rank;}
+        }
+      }
+      const legacyCore={index:previous,id:cells[previous],color:colors[previous]};
+      for(let dy=0;dy<2;dy++)for(let dx=-2;dx<=2;dx++){
+        const i=hit+dy*W+dx;
+        if(![3,4,8].includes(sourceCells[i]))continue;
+        masonry.set(i,{oldId:sourceCells[i],oldColor:sourceColors[i],legacyCore,
+          color:color((dx+2+dy*2)%4===0?'705e81':dy?'9883a9':'c7add5'),core:hit});
+      }
     }
-    return {background,cells,colors,seed:seedNumber,spring,supportAnchors,
+    const legacyWallSites=[],marks=new Map();
+    for(let i=0;i<cells.length && masonry.size;i++){
+      const x=i%width,y=Math.floor(i/width),from=Math.floor(y*H/height)*W+Math.floor(x*W/width);
+      const wall=masonry.get(from);
+      if(!wall)continue;
+      legacyWallSites.push({index:i,oldId:wall.oldId,oldColor:wall.oldColor,color:wall.color,core:wall.legacyCore});
+      cells[i]=201;colors[i]=wall.color;
+      if(!marks.has(wall.core)||from===wall.core)marks.set(wall.core,{index:i,id:201,color:wall.color});
+    }
+    const supportAnchors=[...marks.values()];
+    return {background,cells,colors,seed:seedNumber,spring,supportAnchors,legacyWallSites,
       ambientTemperature:preset==='frost'?-30:preset==='volcanic'?45:20};
   }
   window.MatterLandscape={generate};

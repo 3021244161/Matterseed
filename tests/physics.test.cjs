@@ -79,7 +79,7 @@ test('particle fields move with fluid and survive branches, invalid data and leg
   e.temperature[i]=53;e.moisture[i]=84;e.charge[i]=27;
   e.swap(i,i+24);
   assert.equal(e.inspect(10,7).temperature,53);assert.equal(e.inspect(10,7).charge,27);
-  const snapshot=e.snapshot();assert.equal(snapshot.version,3);
+  const snapshot=e.snapshot();assert.equal(snapshot.version,4);
   const clone=make();clone.restore(snapshot);
   assert.deepEqual(clone.snapshot(),snapshot);
   const malformed={...snapshot,fields:'AAAB'};

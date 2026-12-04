@@ -46,7 +46,10 @@ test('unsupported stone, soil, ice and metal leave their painted position when g
     run(e,20);assert.equal(e.sample(20,6),id);
     e.rules.gravity=1;run(e,45);
     assert.equal(e.sample(20,6),0);
-    assert.deepEqual(bounds(e,id),{top:e.height-7,bottom:e.height-1});
+    if(id===4){
+      assert.equal(bounds(e,id).bottom,e.height-1);
+      assert.ok(bounds(e,id).top>e.height-7,'loose earth spreads on impact');
+    }else assert.deepEqual(bounds(e,id),{top:e.height-7,bottom:e.height-1});
     assert.equal(count(e,id),n);
   }
 });
@@ -137,15 +140,16 @@ test('a propagule under a tall slab moves locally under compression, without pas
   assert.equal(count(e,2),water);
 });
 
-test('native island anchors are limited to their connected body and digging one out releases its load',()=>{
+test('only a real wall holds a suspended structure, and removing it releases neighbouring masonry',()=>{
   const w=28,h=20,scene={width:w,height:h,seed:3,cells:new Uint8Array(w*h),colors:new Uint32Array(w*h)};
   for(const [x,y] of [[5,3],[6,3],[7,3],[20,4]]){scene.cells[y*w+x]=3;scene.colors[y*w+x]=0xffa38a71;}
-  scene.supportAnchors=[{index:3*w+5,id:3,color:0xffa38a71}];
+  scene.cells[3*w+5]=201;
+  scene.supportAnchors=[{index:4*w+20,id:3,color:0xffa38a71}]; // Legacy coordinate has no mechanical effect.
   const e=world(w,h,scene);run(e,25);
   assert.equal(e.sample(7,3),3);
   assert.equal(e.sample(20,h-1),3); // This ungrounded seed cell also had created=0.
   e.paint(5,3,0,0,'erase');
-  e.write(3*w+5,3,0xffa38a71); // Repainting the same color cannot recreate a native anchor.
+  e.write(3*w+5,3,0xffa38a71); // A rock of the same color is still an ordinary rock.
   run(e,5);
   assert.equal(e.sample(7,3),0);
   const copy=world(w,h,scene);copy.restore(e.snapshot());

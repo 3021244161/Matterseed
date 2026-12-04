@@ -113,6 +113,20 @@
     lastLabel = '';
   const history = [],
     redo = [];
+  const actionTrail = [];
+  let fieldMode = 'both',
+    lastWorldPoint = null,
+    captureBusy = 0;
+  function logAction(kind, details = {}) {
+    if (actionTrail.length >= 64) actionTrail.shift();
+    actionTrail.push({ kind, tick: engine.tick, ...details });
+  }
+  function setFields(mode) {
+    fieldMode = ['both', 'heat', 'light', 'material'].includes(mode) ? mode : 'both';
+    $('field-mode').value = fieldMode;
+    $('heat-scale').hidden = fieldMode === 'material' || fieldMode === 'light';
+    draw();
+  }
   const fit = (n, low, high) => Math.max(low, Math.min(high, n));
   function personalBook() {
     try {
@@ -209,6 +223,8 @@
     }
   }
   function createWorld(biome, seed, mode, name) {
+    actionTrail.length = 0;
+    lastWorldPoint = null;
     const scene = MatterLandscape.generate(biome, 416, 232, seed);
     engine = new MatterSim.Engine(document.createElement('canvas'), scene, discover);
     session = new MatterSystems.Session(engine, mode, seed);
@@ -236,12 +252,13 @@
   }
   function draw() {
     compose(engine, session, canvas);
+    window.MatterFields.draw(engine, canvas.getContext('2d'), fieldMode);
     if (activeTool === 'probe' && engine.supportAnchors.length) {
       const ctx = canvas.getContext('2d');
       ctx.save();
       ctx.fillStyle = '#edc5ff';
       for (const { index } of engine.supportAnchors) {
-        if (!engine.support.validAnchor(index)) continue;
+        if (engine.cells[index] !== 201) continue;
         const x = index % engine.width,
           y = Math.floor(index / engine.width);
         ctx.fillRect(x - 2, y, 1, 1);
@@ -260,7 +277,7 @@
       toast(
         species +
           '因' +
-          { heat: '高温', cold: '持续低温', air: '缺氧', salt: '持续高盐' }[loss.cause] +
+          { heat: '高温', cold: '持续低温', air: '缺氧', salt: '持续高盐', oil: '油污暴露' }[loss.cause] +
           '死亡',
       );
     }
@@ -268,7 +285,7 @@
   function worldSnapshot() {
     return {
       format: MatterSeeds.FORMAT,
-      version: 3,
+      version: 4,
       ...world,
       engine: engine.snapshot(),
       systems: session.snapshot(),
@@ -296,6 +313,8 @@
   }
   function loadSeed(seed, parent, asBranch = false) {
     const { sim, sys } = prepare(seed);
+    actionTrail.length = 0;
+    lastWorldPoint = null;
     sim.onDiscover = discover;
     engine = sim;
     session = sys;
@@ -397,6 +416,7 @@
     updateCursor();
   }
   function updateCursor() {
+    if (point) lastWorldPoint = { x: point.x, y: point.y };
     const el = $('brush-cursor');
     $('probe-readout').hidden = activeTool !== 'probe' || !point || view !== 'sandbox';
     if (!point || view !== 'sandbox') {
@@ -454,6 +474,8 @@
       ['温度', s.temperature + ' °C'],
       ['湿度', s.moisture + '%'],
       ['光照', s.light + '%'],
+      ['局部光圈', s.emittedLight + '%'],
+      ['油污残留', s.oilResidue + ' 单位'],
       ['电势', s.charge + '%'],
       ['腐蚀进度', s.corrosion + '%'],
       ['燃烧', s.burning ? '剩余 ' + s.burning + ' 步' : '未燃烧'],
@@ -478,6 +500,7 @@
         ['下层植被', elements[s.foliage.id].name],
         ['叶片温度', s.foliage.temperature + ' °C'],
         ['叶片湿度', s.foliage.moisture + '%'],
+        ['叶面油污', (s.foliage.oilResidue || 0) + ' 单位'],
         ['叶片胁迫', Math.round((s.foliage.plantStress * 100) / 255) + '%'],
       );
     }
@@ -494,10 +517,14 @@
       dynamic.push(
         ['生物', name],
         ['健康', inhabitant.health + ' / 100'],
+        ['接触油污', inhabitant.oilExposure + '%'],
+        ['油污胁迫', inhabitant.oilStress + '%'],
         ['呼吸储备', inhabitant.breath + ' / 90'],
         [
           '身体状态',
-          { normal: '正常', heat: '受热', cold: '受冻', air: '缺氧', salt: '持续高盐' }[inhabitant.condition],
+          { normal: '正常', heat: '受热', cold: '受冻', air: '缺氧', salt: '持续高盐', oil: '油污暴露' }[
+            inhabitant.condition
+          ],
         ],
       );
     }
@@ -510,7 +537,7 @@
         ['实际承载重量', load.load.toFixed(1) + ' 相对单位'],
       );
     }
-    if (engine.support.validAnchor(s.y * engine.width + s.x)) dynamic.push(['支撑来源', '原生浮岛核心']);
+    if (s.id === 201) dynamic.push(['支撑来源', '固定墙']);
     const constants = [
       ['单位格质量', p.mass + ' 相对单位'],
       ['相对密度', p.density],
@@ -552,6 +579,8 @@
     };
   }
   function deposit(p, tool, report = false) {
+    lastWorldPoint = { x: p.x, y: p.y };
+    if (report) logAction('apply', { x: p.x, y: p.y, tool, material: selected, item: selectedItem, radius });
     if (tool === 'probe') {
       if (report) inspectPixel(p);
       return;
@@ -622,6 +651,8 @@
     draw();
   });
   const endGesture = (e) => {
+    if (gesture?.id === e.pointerId && gesture.last)
+      logAction('release', { ...gesture.last, tool: gesture.tool });
     if (gesture?.id === e.pointerId) gesture = null;
     if (e.pointerType !== 'mouse') {
       point = null;
@@ -1021,13 +1052,14 @@
   }
   function help() {
     showDialog(
-      '操作指南 · 1.2.0',
+      '操作指南 · 1.3.0',
       '<p>选择右侧的元素，在世界中按住并拖动。挖开河岸、为种子浇水，或从下方的探索实验开始。</p>' +
         [
           ['绘制或放置', '鼠标左键 / 触摸'],
           ['擦除 / 取样', '右键 / 中键'],
           ['绘制 · 擦除 · 取样', 'B · E · I'],
           ['加热 / 冷却', 'H / C'],
+          ['记录当前画面与完整现场', 'F8 / 相机按钮'],
           ['像素观察 / 通电', 'V / Q'],
           ['笔刷大小', '滚轮 / [ ]'],
           ['暂停 / 单步', '空格 / .'],
@@ -1138,7 +1170,7 @@
         world.seed +
         '</p>' +
         (world.biome === 'hanging'
-          ? '<p>浮岛由原生核心承托。按 V 查看核心位置，挖掉核心后岛体会失去这处支撑。</p>'
+          ? '<p>浮岛由可见的墙承托。只有墙能在空中固定；擦掉墙后，岛体会重新受力。</p>'
           : '') +
         '<div class="rule-fields">' +
         ruleField(
@@ -1286,6 +1318,7 @@
     const request = ++bankVersion;
     $('worlds-view').innerHTML =
       '<header class="page-title"><div><h1>世界种子</h1><p>从一个存档继续演化、创建平行分支，或分享种子文件。</p></div><div class="actions">' +
+      button('capture-list', '现场记录', 'camera') +
       button('import', '导入种子', 'upload') +
       button('export-current', '导出当前世界', 'download') +
       '</div></header><div class="section-head"><div><h2>本地存档</h2><span class="count" id="save-count">…</span></div>' +
@@ -1294,6 +1327,35 @@
     $('import').onclick = () => $('import-file').click();
     $('export-current').onclick = () => MatterSeeds.download(worldSnapshot());
     $('compare').onclick = compareDialog;
+    $('capture-list').onclick = async () => {
+      showDialog('现场记录', '<p>正在读取本机记录…</p>');
+      const entries = await MatterCapture.list();
+      if (!dialog.open) return;
+      const html = entries
+        .map(
+          (r) =>
+            '<div class="info-row"><span>' +
+            escape(r.world) +
+            ' · 第 ' +
+            escape(r.tick) +
+            ' 步<br><small>' +
+            escape(new Date(r.capturedAt).toLocaleString()) +
+            ' · ' +
+            escape(r.id.slice(0, 21)) +
+            '</small></span>' +
+            (r.queued
+              ? '<button class="button" data-pending-id="' + escape(r.id) + '">下载待补传现场</button>'
+              : '<a class="button" target="_blank" rel="noopener" href="?capture=' +
+                encodeURIComponent(r.id) +
+                '#sandbox">复现现场</a>') +
+            '</div>',
+        )
+        .join('');
+      showDialog('现场记录', html || '<p>尚未读取到本机记录。点击工作台的相机可记录当前现场。</p>');
+      dialog
+        .querySelectorAll('[data-pending-id]')
+        .forEach((b) => (b.onclick = () => MatterCapture.downloadPending(b.dataset.pendingId)));
+    };
     try {
       const result = await MatterSeeds.list();
       if (request !== bankVersion || view !== 'worlds') return;
@@ -1496,8 +1558,9 @@
     e.target.value = '';
     if (!file) return;
     try {
-      if (file.size > 16 * 1024 * 1024) throw new Error('种子文件超过 16 MB');
-      const data = JSON.parse(await file.text());
+      if (file.size > 56 * 1024 * 1024) throw new Error('文件超过 56 MB');
+      const container = JSON.parse(await file.text());
+      const data = container.format === MatterCapture.FORMAT ? container.seed : container;
       const { sim, sys } = prepare(data);
       const thumb = document.createElement('canvas');
       thumb.width = 416;
@@ -1506,7 +1569,7 @@
       // Persist canonical fields only. A local copy never trusts supplied thumbnails or IDs.
       const clean = {
         format: MatterSeeds.FORMAT,
-        version: 3,
+        version: 4,
         name: data.name,
         biome: data.biome,
         seed: data.seed,
@@ -1768,6 +1831,69 @@
     renderLibrary();
     document.querySelector('.material-scroll').scrollTop = 0;
   };
+  async function captureScene() {
+    captureBusy++;
+    $('capture-scene').setAttribute('aria-busy', 'true');
+    try {
+      draw();
+      const seed = worldSnapshot(),
+        focus = lastWorldPoint ? { ...lastWorldPoint } : null;
+      const ui = {
+        build: document.querySelector('meta[name="application-version"]').content,
+        tick: engine.tick,
+        materialName: elements[selected].name,
+        category,
+        libraryTab,
+        query,
+        playing,
+        speed,
+        tool: activeTool,
+        material: selected,
+        item: selectedItem,
+        radius,
+        fieldMode,
+        eraseLayer: $('erase-layer').value,
+        focus,
+        probe: focus ? engine.inspect(focus.x, focus.y) : null,
+        actions: actionTrail.map((a) => ({ ...a })),
+        viewport: {
+          width: innerWidth,
+          height: innerHeight,
+          scrollY: window.scrollY,
+          fullscreen: !!document.fullscreenElement || $('world-panel').classList.contains('full-window'),
+        },
+      };
+      const data = await MatterCapture.capture(seed, ui, canvas);
+      const short = data.id.slice(0, 21);
+      $('capture-scene').title = '最近现场 ' + data.id;
+      toast(
+        data.status === 'archived'
+          ? '已保存到本机后台 · ' + short
+          : data.status === 'pending'
+            ? '现场已保存在浏览器，后台恢复后自动补传'
+            : '现场文件已下载 · ' + short,
+      );
+    } catch (err) {
+      toast('现场记录失败 · ' + (err.message || '请重试'));
+    } finally {
+      captureBusy--;
+      $('capture-scene').setAttribute('aria-busy', String(captureBusy > 0));
+    }
+  }
+  $('capture-scene').onclick = captureScene;
+  window.addEventListener('matterseed-capture-synced', (e) =>
+    toast('离线现场已补传到后台 · ' + e.detail.slice(0, 21)),
+  );
+  $('field-mode').onchange = (e) => {
+    setFields(e.target.value);
+    logAction('view', { mode: fieldMode });
+  };
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'F8' && view === 'sandbox' && !e.repeat) {
+      e.preventDefault();
+      captureScene();
+    }
+  });
   $('import-file').onchange = importFile;
   document.addEventListener('click', onAction);
   document.addEventListener('keydown', shortcuts);
@@ -1781,5 +1907,35 @@
   renderTasks();
   setSize(5);
   showView(location.hash.slice(1) || 'sandbox', false);
+  MatterCapture.resume();
+  const captureId = new URLSearchParams(location.search).get('capture');
+  if (captureId)
+    MatterCapture.replay(captureId)
+      .then(({ seed, ui }) => {
+        loadSeed(seed, null);
+        if (elements[ui.material]) selectMaterial(ui.material);
+        if (ui.item && MatterSystems.items.some((it) => it.id === ui.item)) {
+          selectedItem = ui.item;
+          libraryTab = 'devices';
+        }
+        if (toolDefs.some((t) => t[0] === ui.tool)) activeTool = ui.tool;
+        if (Number.isFinite(ui.radius)) setSize(ui.radius);
+        if ([0.5, 1, 2].includes(ui.speed)) speed = ui.speed;
+        if (['auto', 'matter', 'plants', 'objects'].includes(ui.eraseLayer))
+          $('erase-layer').value = ui.eraseLayer;
+        if (['materials', 'devices'].includes(ui.libraryTab)) libraryTab = ui.libraryTab;
+        category = typeof ui.category === 'string' ? ui.category : '全部';
+        query = typeof ui.query === 'string' ? ui.query : '';
+        $('search-input').value = query;
+        $('element-search').hidden = !query;
+        point = ui.focus;
+        setFields(ui.fieldMode);
+        renderTools();
+        renderLibrary();
+        refreshPlayback();
+        updateCursor();
+        toast('现场已恢复 · 第 ' + engine.tick + ' 步，已暂停');
+      })
+      .catch((e) => toast('现场读取失败 · ' + e.message));
   requestAnimationFrame(frame);
 })();

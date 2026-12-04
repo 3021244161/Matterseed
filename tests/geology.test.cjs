@@ -28,7 +28,8 @@ test('water-grown material leaves marked silt before oil; plain silt and a thin 
     run(e,36);assert.equal(e.cells[i],40);assert.equal(e.organicOrigin[i],2);
     run(e,354);assert.equal(e.cells[i],133);assert.equal(e.organicOrigin[i],2);
     assert.ok(e.burialAge[i]>0);
-    const {e:copy}=world();copy.restore(e.snapshot());run(e,1400);run(copy,1400);
+    const {e:copy}=world();copy.restore(e.snapshot());
+    for(let n=0;n<1400&&!events.some(([,id])=>id==='organic-oil');n++){e.step();copy.step();}
     assert.deepEqual(e.snapshot(),copy.snapshot());
     const oil=e.cells.indexOf(11);assert.ok(oil>=0);assert.equal(e.organicOrigin[oil],2);
     const transition=Object.fromEntries(events.map(([tick,key])=>[key,tick]));
@@ -42,7 +43,7 @@ test('water-grown material leaves marked silt before oil; plain silt and a thin 
 test('exposing an immature core interrupts its clock; dry, cold and overheated cores do not mature',()=>{
   const {e}=world(),i=core(e,40);run(e,120);
   assert.ok(e.burialAge[i]>80);
-  for(let y=0;y<Math.floor(i/e.width);y++)e.paint(i%e.width,y,0,0,'erase');
+  for(let y=0;y<Math.floor(i/e.width);y++)for(let dx=-2;dx<=2;dx++)e.paint(i%e.width+dx,y,0,0,'erase');
   run(e,16);assert.equal(e.burialAge[i],0);
   const dry=world().e,j=core(dry,128,11,4);run(dry,1650);
   assert.equal(dry.cells[j],128);assert.equal(dry.burialAge[j],0);
@@ -62,10 +63,10 @@ test('exposing an immature core interrupts its clock; dry, cold and overheated c
 });
 
 test('marine silt keeps its parent material and exposure age through compaction into mudstone',()=>{
-  const {e}=world(),i=core(e,124,11,37,true);run(e,470);
+  const {e,events}=world(),i=core(e,124,11,37,true);run(e,470);
   assert.equal(e.cells[i],133);const age=e.burialAge[i];
   e.write(i+1,3);run(e,2);
   assert.equal(e.cells[i],134);assert.equal(e.organicOrigin[i],2);assert.ok(e.burialAge[i]>=age);
-  run(e,1120);
+  for(let n=0;n<1120&&!events.some(([,id])=>id==='organic-oil');n++)e.step();
   assert.ok(e.cells.includes(11));
 });

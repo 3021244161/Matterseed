@@ -88,7 +88,7 @@ class AquaticUI(unittest.TestCase):
             self.steps(15)
         self.steps(15)
         exposed = self.checkpoint()
-        self.assertEqual(exposed['version'], 3)
+        self.assertEqual(exposed['version'], 4)
         fish = exposed['systems']['agents'][0]
         self.assertGreater(fish['saltStress'], 25)
         self.assertGreater(fish['salinity'], 25)
@@ -133,7 +133,10 @@ class AquaticUI(unittest.TestCase):
 
     def test_pre_fish_1_2_schema_can_load_without_the_new_death_counter(self):
         self.ui.new(preset='hanging',name='原生浮岛旧字段')
-        old=self.checkpoint()
+        import gzip
+        from pathlib import Path
+        old=json.loads(gzip.decompress((Path(__file__).parent/"fixtures"/"hanging-edited-1.2.json.gz").read_bytes()))
+        self.assertEqual(old['version'],3)
         self.assertFalse(any(a['type']=='fish' for a in old['systems']['agents']))
         del old['systems']['counters']['saltDeaths']
         old.pop('checksum',None)
@@ -148,8 +151,10 @@ class AquaticUI(unittest.TestCase):
         self.ui.click('#confirm-load')
         restored=self.checkpoint()
         self.assertEqual(restored['systems']['counters']['saltDeaths'],0)
-        self.assertEqual(restored['systems']['agents'],old['systems']['agents'])
-        self.assertEqual(restored['engine'],old['engine'])
+        self.assertEqual(restored['systems']['agents'],[{**a,'oilStress':0,'oilExposure':0} for a in old['systems']['agents']])
+        self.assertEqual(restored['engine']['tick'],old['engine']['tick'])
+        before=harness.decode_cells(old['engine']);after=harness.decode_cells(restored['engine'])
+        self.assertTrue(all(x==y or (y==201 and x in (3,4,8)) for x,y in zip(before,after)))
 
 
 if __name__=='__main__':

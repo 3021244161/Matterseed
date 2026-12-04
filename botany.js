@@ -113,6 +113,9 @@
     HEAT = 7,
     FROST_DAMAGE = 8,
     HEAT_DAMAGE = 9;
+  const OIL_TRACE = 10,
+    OIL_ROOT = 11,
+    OIL_LEAF = 12;
   const reasons = [
     '',
     '根区缺水',
@@ -124,8 +127,12 @@
     '持续高温',
     '低温冻伤',
     '高温灼伤',
+    '轻度油污暴露',
+    '根区油污',
+    '叶面覆油',
   ];
-  const stressRate = [0, 9, 8, 16, 14, 14, 9, 12, 64, 80];
+  const stressRate = [0, 9, 8, 16, 14, 14, 9, 12, 64, 80, 4, 17, 14];
+  const stronger = (a, b) => (stressRate[a] >= stressRate[b] ? a : b);
   const matures = new Uint8Array(256);
   for (const id of [18, 38, 39, 43, 106, 111, 113, 114, 120, 121, 122, 128, 130, 131, 182, 190])
     matures[id] = 1;
@@ -176,6 +183,7 @@
   function limitations(e, i, kind, bed) {
     if (!e.rules.growth) return '世界已暂停生长';
     if (bed < 0 || !acceptedBed(kind, e.cells[bed])) return '需要合适的基质';
+    if (e.pollution?.activeCount && Math.max(e.oilResidue[bed], e.oilResidue[i]) >= 35) return '油污抑制生根';
     const ecology = crops.get(kind)?.bed;
     if (e.temperature[i] < 5 || e.temperature[i] > 38) return '温度不适';
     let damp = Math.max(e.moisture[i], e.moisture[bed]);
@@ -324,8 +332,10 @@
     e.retryContact = true;
     if (e.growthAge[source] < 24) return false;
     e.growthAge[source] = 0;
+    const oilBefore = e.pollution?.activeCount ? e.pollution.massAt(a) + e.pollution.massAt(b) : 0;
     if (productA !== null) e.write(a, productA);
     if (productB !== null) e.write(b, productB);
+    if (oilBefore) e.pollution.conserveReaction(a, b, oilBefore);
     e.unlock(key);
     return true;
   }
@@ -371,14 +381,35 @@
   }
 
   function rootCondition(e, i, kind, bed) {
-    const thermal = temperatureCause(covered(e, i)?.temperature ?? e.temperature[i]);
-    if (thermal) return thermal;
+    let cause = temperatureCause(covered(e, i)?.temperature ?? e.temperature[i]);
+    if (cause === FROST_DAMAGE || cause === HEAT_DAMAGE) return cause;
     const ecology = crops.get(kind)?.bed;
-    if (ecology === 'fresh' && !waterBeside(e, i, bed, fresh)) return FRESH_LOST;
-    if (ecology === 'marine' && !waterBeside(e, i, bed, saltWater)) return SALT_LOST;
-    if (bed < 0 || !acceptedBed(kind, e.cells[bed])) return NO_BED;
+    if (ecology === 'fresh' && !waterBeside(e, i, bed, fresh)) return stronger(cause, FRESH_LOST);
+    if (ecology === 'marine' && !waterBeside(e, i, bed, saltWater)) return stronger(cause, SALT_LOST);
+    if (bed < 0 || !acceptedBed(kind, e.cells[bed])) return stronger(cause, NO_BED);
+    if (e.pollution?.activeCount) {
+      const rootOil = Math.max(e.oilResidue[bed], window.MatterPollution.dose(e, i));
+      if (rootOil >= 36) return OIL_ROOT;
+      let leaves = 0,
+        coating = 0;
+      for (const [dx, dy] of [
+        [0, -1],
+        [0, -2],
+        [-1, -1],
+        [1, -1],
+      ]) {
+        const at = position(e, i, dx, dy);
+        if (at < 0 || !foliage[livingAt(e, at)]) continue;
+        leaves++;
+        coating += window.MatterPollution.dose(e, at);
+      }
+      const mean = leaves ? coating / leaves : 0;
+      if (mean >= 36) cause = stronger(cause, OIL_LEAF);
+      else if (rootOil >= 18 || mean >= 18) cause = stronger(cause, OIL_TRACE);
+    }
     const damp = e.moisture[bed];
-    if (damp < (ecology === 'fungus' ? 26 : 19) && !waterBeside(e, i, bed, water)) return DRY;
+    if (damp < (ecology === 'fungus' ? 26 : 19) && !waterBeside(e, i, bed, water))
+      cause = stronger(cause, DRY);
     if (ecology !== 'fungus') {
       let light = e.light[i];
       // A mature plant captures light at its actual leaves, not just at its
@@ -393,9 +424,9 @@
         if (at >= 0 && (foliage[livingAt(e, at)] || e.colors[at] === livingWood))
           light = Math.max(light, e.light[at]);
       }
-      if (light < 18) return DARK;
+      if (light < 18) cause = stronger(cause, DARK);
     }
-    return OK;
+    return cause;
   }
 
   function shadedByConstruction(e, i) {
@@ -423,27 +454,36 @@
   }
 
   function looseCondition(e, i, id, layer) {
-    const thermal = temperatureCause(layer?.temperature ?? e.temperature[i]);
-    if (thermal) return thermal;
+    let cause = temperatureCause(layer?.temperature ?? e.temperature[i]);
+    if (cause === FROST_DAMAGE || cause === HEAT_DAMAGE) return cause;
+    if (e.pollution?.activeCount) {
+      const oil = window.MatterPollution.dose(e, i);
+      if (oil >= 36) cause = stronger(cause, OIL_LEAF);
+      else if (oil >= 18) cause = stronger(cause, OIL_TRACE);
+      if (!(layer?.created ?? e.created[i]) && (id === LEAF || id === FLOWER)) {
+        const bed = establishedBed(e, i, id);
+        if (bed >= 0 && e.oilResidue[bed] >= 36) return OIL_ROOT;
+      }
+    }
     // Authored canopies represent established habitat. Their disconnected
     // pixel highlights are still vulnerable to a lethal climate or a new roof.
     if (!(layer?.created ?? e.created[i])) {
-      if ((layer?.moisture ?? e.moisture[i]) < 4) return DRY;
-      if (crops.get(id)?.bed !== 'fungus' && shadedByConstruction(e, i)) return DARK;
-      return OK;
+      if ((layer?.moisture ?? e.moisture[i]) < 4) cause = stronger(cause, DRY);
+      if (crops.get(id)?.bed !== 'fungus' && shadedByConstruction(e, i)) cause = stronger(cause, DARK);
+      return cause;
     }
     const parent = owner(e, i);
-    if (parent >= 0) return OK; // Its marked root accounts for shared soil and light.
+    if (parent >= 0) return cause; // Its marked root accounts for shared soil and light.
     const below = e.neighbor(i, 3);
     if (
       (id === WOOD && e.colors[i] === livingWood) ||
       (below >= 0 && e.cells[below] === WOOD && e.colors[below] === livingWood)
     )
-      return NO_BED;
+      return stronger(cause, NO_BED);
     const kind = id === WOOD ? LEAF : id,
       soil = establishedBed(e, i, kind);
     const bed = soil >= 0 ? soil : support(e, i, kind);
-    return rootCondition(e, i, kind, bed);
+    return stronger(cause, rootCondition(e, i, kind, bed));
   }
 
   function retireTissue(e, i) {

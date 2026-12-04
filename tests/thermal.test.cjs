@@ -14,6 +14,20 @@ function world(width=36,height=25) {
 }
 function run(e,n){for(let i=0;i<n;i++)e.step();}
 
+test('fire and smoke cannot cut diagonally between two closed faces; opening a side lets them escape',()=>{
+  for(const id of [6,20]){
+    const {e}=world(),x=12,y=13,i=y*e.width+x;
+    for(const j of [i-1,i+1,i-e.width,i+e.width])e.write(j,201);
+    e.write(i,id);run(e,8);
+    assert.equal(e.cells[i],id);
+    assert.equal(e.cells.filter(v=>v===id).length,1);
+    e.paint(x,y-1,0,0,'erase');
+    let escaped=false;
+    for(let n=0;n<25;n++){e.step();if(e.cells.some((v,j)=>j!==i&&v===id)){escaped=true;break;}}
+    assert.ok(escaped);
+  }
+});
+
 test('one local flame advances across brush-sized bands of wood and oil over time',()=>{
   for(const fuel of [5,11]){
     const {e,discoveries}=world(100,30);

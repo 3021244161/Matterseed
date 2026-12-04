@@ -1,7 +1,7 @@
 """Gravity, support and water-load acceptance through the shipping game UI.
 
 MATTERSEED_WEB_ROOT can point at a freshly unpacked release. MATTERSEED_AUDIT_JSON
-optionally writes the observed 200-row matrix; no generated report is needed to run.
+optionally writes the observed matrix for the version under test.
 """
 import json
 import os
@@ -71,21 +71,24 @@ class WorldBehavior(unittest.TestCase):
         self.pg.mouse.move(*point(x2,y2),steps=12)
         self.pg.mouse.up()
 
-    def test_all_200_air_drops(self):
+    def test_entire_palette_air_drops_and_the_wall_is_the_only_fixed_brush(self):
         names = self.pg.evaluate("""() => MatterSim.elements.slice(1).map(e=>[e.name,e.state])""")
+        total=browser_checks.expected_palette_count(self.pg)
+        self.assertEqual(len(names),total)
         gases = {6, 12, 20, 47, 48, 49, 145, 152}
         all_rows = []
-        for start in range(1, 201, 10):
+        for start in range(1, total+1, 10):
             self.ui.new(name=f"悬空投放 {start}")
             positions = []
-            for column, material in enumerate(range(start, start + 10)):
+            batch=range(start,min(total+1,start+10))
+            for column, material in enumerate(batch):
                 x = 22 + column * 41
                 positions.append(x)
                 self.deposit(material, x, 56)
             initial = self.export()
             self.steps(42)
             later = self.export()
-            for column, material in enumerate(range(start, start + 10)):
+            for column, material in enumerate(batch):
                 x = positions[column]
                 left, right = x - 19, x + 20
                 before = cell_positions(initial, 416, left=left, right=right)
@@ -100,7 +103,11 @@ class WorldBehavior(unittest.TestCase):
                 moved = (statistics.median(y for _, y in after) - statistics.median(y for _, y in before)
                          if after else None)
                 unchanged = sum(initial[y*416+xx] == later[y*416+xx] for xx,y in before)
-                if material in gases:
+                if material==201:
+                    self.assertEqual(names[material-1][0],"墙")
+                    dye="固定墙"
+                    passed=moved==0 and unchanged==len(before)
+                elif material in gases:
                     passed = unchanged < .9*len(before)
                 else:
                     passed = bool(after and moved >= 4 and unchanged <= .4*len(before))
@@ -111,7 +118,7 @@ class WorldBehavior(unittest.TestCase):
         if audit:
             Path(audit).write_text(json.dumps(all_rows, ensure_ascii=False,indent=2),encoding="utf8")
         failures = [f'{r["id"]} {r["name"]} ({r["medianDy"]} 格)' for r in all_rows if not r["pass"]]
-        self.assertEqual(len(all_rows),200)
+        self.assertEqual(len(all_rows),total)
         self.assertFalse(failures, "空中投放失败：" + "、".join(failures))
 
     def test_rock_soil_and_ice_leave_a_normal_brush_stroke_unsupported(self):

@@ -4,13 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#101116">
-  <meta name="application-version" content="1.2.0">
+  <meta name="application-version" content="1.3.0">
   <title>Matterseed 万物之种 · 沙盒工作台</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="assets/icons.js"></script>
   <script defer src="sprites.js"></script>
   <script defer src="landscape.js"></script>
   <script defer src="catalog.js"></script>
+  <script defer src="fields.js"></script>
+  <script defer src="pollution.js"></script>
   <script defer src="physics.js"></script>
   <script defer src="fluids.js"></script>
   <script defer src="support.js"></script>
@@ -24,6 +26,8 @@
   <script defer src="occupants.js"></script>
   <script defer src="systems.js"></script>
   <script defer src="seeds.js"></script>
+  <script defer src="assets/html2canvas.min.js"></script>
+  <script defer src="captures.js"></script>
   <script defer src="workbench.js"></script>
 </head>
 <body>
@@ -55,6 +59,7 @@
           <div class="world-toolbar">
             <div class="world-identity"><i data-icon="map"></i><strong id="world-name">浮光群岛</strong><span class="run-state" id="run-state"><b></b>运行中</span></div>
             <div class="play-controls">
+              <button id="capture-scene" class="capture-button" title="记录现场（F8）" aria-label="记录现场"><i data-icon="camera"></i><span>记录现场</span></button>
               <button id="undo" class="icon-button" title="撤销（Ctrl+Z）" aria-label="撤销"><i data-icon="rotate-ccw"></i></button>
               <button id="play" class="icon-button" title="暂停（空格）" aria-label="暂停模拟"><i data-icon="pause"></i></button>
               <button id="step" class="icon-button" title="单步模拟（.）" aria-label="单步模拟"><i data-icon="skip-forward"></i></button>
@@ -68,6 +73,9 @@
             <canvas width="416" height="232" id="world" tabindex="0" aria-label="可绘制世界。方向键移动笔刷，回车放置元素。"></canvas>
             <div class="brush-cursor" id="brush-cursor"></div>
             <div class="world-hud"><span class="reticle"></span><span id="world-coords">416 × 232</span></div>
+            <div class="field-hud"><label><span>视图</span><select id="field-mode" aria-label="物理场显示"><option value="both">热圈＋光圈</option><option value="heat">只看热圈</option><option value="light">只看光圈</option><option value="material">材质原色</option></select></label>
+              <div id="heat-scale" aria-label="温度色标，单位摄氏度"><i></i><div><span>−30</span><span>20</span><span>100</span><span>235</span><span>600</span><span>1200+ °C</span></div></div>
+            </div>
             <output id="probe-readout" class="probe-readout" hidden></output>
             <label class="quick-palette"><span>放置</span><select id="quick-pick" aria-label="全屏选材"></select></label>
             <button id="mission-hud" class="mission-hud" title="查看当前目标" hidden></button>
