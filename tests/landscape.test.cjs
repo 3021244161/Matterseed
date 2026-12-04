@@ -50,3 +50,17 @@ test('floating isles, living trees and the lake belong to the material grid',()=
   assert.ok(cells.slice(80*w,155*w).filter(id=>id===2).length>25);
   assert.ok(cells.filter(id=>id===38).length>30);
 });
+
+test('only the floating-island preset supplies five editable native anchor cells',()=>{
+  for(const [w,h] of [[416,232],[208,116]]){
+    for(const seed of [1729,0,51,411111]){
+      const scene=generate('hanging',w,h,seed);
+      assert.equal(scene.supportAnchors.length,5);
+      assert.equal(new Set(scene.supportAnchors.map(a=>a.index)).size,5);
+      for(const a of scene.supportAnchors){
+        assert.ok([3,4,8].includes(a.id));assert.equal(scene.cells[a.index],a.id);assert.equal(scene.colors[a.index],a.color);
+      }
+      assert.deepEqual(generate('valley',w,h,seed).supportAnchors,[]);
+    }
+  }
+});

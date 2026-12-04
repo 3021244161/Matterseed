@@ -42,6 +42,7 @@ test('at normal gravity a local spark traverses both a settled oil trough and a 
     const {e}=world(100,42);
     e.rules.gravity=1;
     for(let x=5;x<=94;x++)e.paint(x,32,0,3);
+    for(let y=33;y<e.height;y++)for(const x of [5,94])e.paint(x,y,0,3);
     for(let y=18;y<32;y++){e.paint(5,y,0,3);e.paint(94,y,0,3);}
     for(let x=6;x<=93;x+=2)e.paint(x,28,3,fuel);
     run(e,180);
@@ -156,4 +157,145 @@ test('a saved hot, partially burned strip continues with identical temperatures 
   assert.deepEqual(copy.temperature,e.temperature);
   assert.deepEqual(copy.burning,e.burning);
   assert.deepEqual(copy.snapshot(),e.snapshot());
+});
+
+test('a hot ceiling retains steam regardless of its age, while a cooled surface collects liquid',()=>{
+  const hot=world(15,12),cold=world(15,12);
+  for(const [experiment,keepHot] of [[hot,true],[cold,false]]){
+    const {e}=experiment,i=7;
+    for(const j of [i-1,i+1,i+e.width])e.write(j,32);
+    e.write(i,12);e.temperature[i]=190;e.life[i]=1;window.MatterThermal.touch(e,i);
+    for(let n=0;n<85;n++){
+      if(n%5===0)for(const j of [i-1,i+1,i+e.width])e.thermal(j,keepHot);
+      e.step();
+      if(!keepHot && experiment.discoveries.includes('condense'))break;
+    }
+    if(keepHot){
+      assert.equal(e.cells[i],12);
+      assert.ok(e.temperature[i]>100);
+      assert.ok(!experiment.discoveries.includes('cloud'));
+    }else{
+      assert.equal(e.cells[i],2);
+      assert.ok(experiment.discoveries.includes('condense'));
+    }
+  }
+});
+
+test('ordinary and glacier ice, hail and snow all thaw beside an energized copper heater',()=>{
+  for(const id of [10,17,143,144,147,149]){
+    function experiment(heat){
+      const {e,discoveries}=world(18,14),i=7*18+8;
+      e.write(i,id);e.temperature[i]=-65;window.MatterThermal.touch(e,i);
+      for(const j of [i-1,i+1,i+18])e.write(j,32);
+      for(let n=0;n<100;n++){
+        if(n%7===0)for(const j of [i-1,i+1,i+18])e.thermal(j,heat);
+        e.step();
+        if(discoveries.includes('thaw'))return e.cells[i];
+      }
+      return e.cells[i];
+    }
+    assert.equal(experiment(false),id);
+    assert.equal(experiment(true),2,'frozen material '+id);
+  }
+});
+
+test('rainfall converts stored cloud water into drops instead of multiplying or discarding it',()=>{
+  const {e,discoveries}=world();
+  e.rules.gravity=1;
+  e.write(5*e.width+16,47);e.write(5*e.width+17,12);
+  const inventory=()=>e.cells.reduce((n,id)=>n+Number([2,10,12,17,47,48].includes(id)),0);
+  assert.equal(inventory(),2);
+  for(let i=0;i<180;i++){e.step();assert.equal(inventory(),2);}
+  assert.ok(discoveries.includes('saturate')&&discoveries.includes('rainfall'));
+  assert.equal(e.cells.filter(id=>id===2).length,2);
+});
+
+test('cooling molten rock or metal solidifies it, while a maintained hot bath stays molten',()=>{
+  for(const [molten,solid] of [[9,52],[34,33]]){
+    for(const hot of [false,true]){
+      const {e}=world(19,16),i=7*e.width+8;
+      e.write(i,molten);
+      for(const j of [i-1,i+1,i+e.width,i-e.width])e.write(j,32);
+      for(let n=0;n<85;n++){
+        if(n%4===0)for(const j of [i-1,i+1,i+e.width,i-e.width]){
+          if(hot){
+            while(e.temperature[j]<1030)e.thermal(j,true);
+          }else e.thermal(j,false);
+        }
+        e.step();
+      }
+      assert.equal(e.cells[i],hot?molten:solid);
+    }
+  }
+});
+
+test('changing the world climate gradually boils exposed water, freezes another sample and thaws it on return to room temperature',()=>{
+  function sample(){
+    const {e,discoveries}=world(22,15),i=9*22+10;
+    e.write(i,2);return {e,i,discoveries};
+  }
+  const hot=sample(),cold=sample(),mild=sample();
+  hot.e.rules.ambientTemperature=120;cold.e.rules.ambientTemperature=-30;
+  mild.e.rules.ambientTemperature=45;
+  for(const {e,i} of [hot,cold,mild]){
+    e.step();assert.equal(e.cells[i],2);
+  }
+  run(hot.e,260);run(cold.e,140);run(mild.e,260);
+  assert.ok(hot.discoveries.includes('boil'),'a 120 °C exposed sample eventually boils');
+  assert.ok(hot.e.cells.includes(12));
+  assert.equal(cold.e.cells[cold.i],10);
+  assert.equal(mild.e.cells[mild.i],2);
+  assert.ok(mild.e.temperature[mild.i]>30 && mild.e.temperature[mild.i]<50);
+  cold.e.rules.ambientTemperature=20;
+  run(cold.e,30);assert.equal(cold.e.cells[cold.i],10);
+  run(cold.e,2600);assert.equal(cold.e.cells[cold.i],2);
+  assert.ok(cold.discoveries.includes('freeze')&&cold.discoveries.includes('thaw'));
+});
+
+test('a supported open basin at normal gravity eventually boils or freezes its entire measured water load',()=>{
+  for(const [ambient,final] of [[120,12],[-30,10],[45,2]]){
+    const {e}=world(26,18);e.rules.gravity=1;
+    for(let x=0;x<e.width;x++)e.paint(x,e.height-1,0,3);
+    for(let y=0;y<e.height;y++)for(const x of [1,24])e.paint(x,y,0,3);
+    for(let x=2;x<24;x++)e.paint(x,e.height-2,0,2);
+    e.rules.ambientTemperature=ambient;
+    run(e,10);
+    assert.equal(e.cells.filter(id=>id===2).length,22);
+    run(e,190);
+    assert.equal(e.cells.filter(id=>id===final).length,22);
+    assert.equal(e.cells.filter(id=>[2,10,12,17,47,48].includes(id)).length,22);
+  }
+});
+
+test('lava at the same starting temperature melts a clast only with sufficient reservoir energy; a cold wall arrests a finite flow',()=>{
+  const central=(quantity)=>{
+    const {e}=world(44,32),x=20,y=16,i=y*e.width+x;
+    e.write(i,3);
+    if(quantity===1)e.write(i+1,9);
+    else for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++)if(dx||dy)e.write((y+dy)*e.width+x+dx,9);
+    assert.equal(e.cells.filter(id=>id===9).length,quantity);
+    assert.equal(e.temperature[i+1],1260);
+    let firstMelt=0,peak=20;
+    for(let n=1;n<=220;n++){
+      e.step();peak=Math.max(peak,e.temperature[i]);
+      if(!firstMelt&&e.cells[i]===9)firstMelt=n;
+    }
+    return {firstMelt,peak,final:e.cells[i]};
+  };
+  const lone=central(1),reservoir=central(24);
+  assert.equal(lone.firstMelt,0);assert.equal(lone.final,3);assert.ok(lone.peak<550);
+  assert.ok(reservoir.firstMelt>1&&reservoir.firstMelt<40);
+  assert.ok(reservoir.peak>=1100);assert.equal(reservoir.final,52);
+  const {e}=world(44,32);
+  for(let y=6;y<26;y++)for(let x=18;x<27;x++)e.write(y*e.width+x,3);
+  for(let y=7;y<25;y++)for(let x=11;x<18;x++)e.write(y*e.width+x,9);
+  let hotFace=20,backFace=20;
+  for(let n=0;n<600;n++){
+    e.step();
+    hotFace=Math.max(hotFace,e.temperature[16*e.width+18]);
+    backFace=Math.max(backFace,e.temperature[16*e.width+26]);
+  }
+  assert.ok(hotFace>400&&backFace<70);
+  assert.equal(e.cells.filter(id=>id===3).length,180);
+  assert.equal(e.cells.filter(id=>id===9).length,0);
 });

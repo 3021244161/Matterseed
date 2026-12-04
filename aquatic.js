@@ -1,0 +1,313 @@
+/* Freshwater fish sample real brine and fresh water within swimming distance
+   of their gills. Exposure and recovery are game-time biological responses. */
+(() => {
+  'use strict';
+  const BRINE = 35;
+  const wet = (id) => id === 2 || id === BRINE || id === 36 || id === 146;
+  const edible = (id) => id === 39 || id === 120 || id === 121 || id === 122;
+  const radius = 8;
+  const scratch = new WeakMap();
+  const item = {
+    id: 'fish',
+    name: '淡水鱼',
+    group: '生态',
+    cost: 16,
+    description:
+      '溪流里的小鱼会游动、摄食藻类与浮萍。盐溶入水后，持续偏高的盐度会损伤鱼体；返回淡水可逐渐恢复。离水太久会缺氧。',
+  };
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+
+  function sample(e, x, y, forage = false) {
+    if (x < 0 || y < 0 || x >= e.width || y >= e.height || !Number.isInteger(x) || !Number.isInteger(y))
+      return { wet: false, salinity: 0, count: 0, brine: 0 };
+    const start = y * e.width + x;
+    if (!wet(e.cells[start])) return { wet: false, salinity: 0, count: 0, brine: 0 };
+    let q = scratch.get(e);
+    if (!q) {
+      const slots = 1 + 2 * radius * (radius + 1);
+      q = {
+        seen: new Uint32Array(e.cells.length),
+        queue: new Uint32Array(slots),
+        first: new Int32Array(slots),
+        pass: 0,
+      };
+      scratch.set(e, q);
+    }
+    if (++q.pass > 0xffffffff) {
+      q.seen.fill(0);
+      q.pass = 1;
+    }
+    let head = 0,
+      tail = 1,
+      brine = 0,
+      foodStep = -1,
+      found = false;
+    q.queue[0] = start;
+    q.first[0] = -1;
+    q.seen[start] = q.pass;
+    // Four-connected path distance is essential: water just beyond a sealed wall
+    // is not part of this sample, even if it touches the fish on screen.
+    for (let distance = 0; distance <= radius; distance++) {
+      const end = tail;
+      for (; head < end; head++) {
+        const i = q.queue[head];
+        if (e.cells[i] === BRINE) brine++;
+        if (forage && !found && edible(e.foliage?.plantAt(i))) {
+          found = true;
+          foodStep = q.first[head];
+        }
+        if (distance === radius && !forage) continue;
+        for (let d = 0; d < 4; d++) {
+          const n = e.neighbor(i, d);
+          if (n < 0) continue;
+          if (
+            forage &&
+            !found &&
+            (edible(e.cells[n]) || (wet(e.cells[n]) && edible(e.foliage?.plantAt(n))))
+          ) {
+            found = true;
+            foodStep = q.first[head];
+          }
+          if (distance === radius || q.seen[n] === q.pass || !wet(e.cells[n])) continue;
+          q.seen[n] = q.pass;
+          q.first[tail] = head === 0 ? n : q.first[head];
+          q.queue[tail++] = n;
+        }
+      }
+      if (head === tail) break;
+    }
+    return { wet: true, salinity: Math.round((100 * brine) / tail), count: tail, brine, foodStep };
+  }
+
+  const spawn = () => ({ saltStress: 0, salinity: 0 });
+  function canPlace(e, x, y) {
+    if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= e.width || y >= e.height)
+      return false;
+    const id = e.cells[y * e.width + x];
+    return wet(id) || id === 0;
+  }
+  function retire(s, a, cause) {
+    const e = s.engine,
+      i = a.y * e.width + a.x;
+    // Make room for the organic material returned by Session.retire without
+    // replacing a water parcel. In an entirely sealed tank, no matter is added.
+    if (wet(e.cells[i])) e.fluids.makeRoom(i);
+    s.retire(a, cause);
+  }
+  function feed(s, a) {
+    if (a.energy >= 108) return;
+    const e = s.engine,
+      i = a.y * e.width + a.x;
+    for (let d = 0; d < 5; d++) {
+      const n = d === 4 ? i : e.neighbor(i, d);
+      if (n < 0) continue;
+      const cover = e.foliage?.at(n),
+        id = cover ? cover.id : e.cells[n];
+      if (!edible(id) || (cover && !wet(e.cells[n]))) continue;
+      if (!e.foliage?.consume(n)) e.write(n, 0);
+      a.energy = Math.min(140, a.energy + 22);
+      s.counters.fed++;
+      return;
+    }
+  }
+  function swim(s, a, habitat) {
+    const e = s.engine,
+      i = a.y * e.width + a.x;
+    let choice = -1,
+      high = -Infinity;
+    const turn = s.random();
+    for (let d = 0; d < 4; d++) {
+      const n = e.neighbor(i, d);
+      if (n < 0 || !wet(e.cells[n])) continue;
+      const dx = (n % e.width) - a.x;
+      let score = s.random() * 2;
+      if (dx === a.heading) score += 1.15;
+      if (!dx && turn < 0.34) score += 1.55;
+      if (a.energy < 98 && habitat.salinity < 35 && n === habitat.foodStep) score += 8;
+      if (habitat.salinity > 14) {
+        // Follow a local concentration gradient, not knowledge of the whole lake.
+        const neighbor = sample(e, n % e.width, Math.floor(n / e.width));
+        score += (habitat.salinity - neighbor.salinity) * 0.32;
+      }
+      if (score > high) {
+        high = score;
+        choice = n;
+      }
+    }
+    if (choice < 0) return;
+    const nx = choice % e.width;
+    if (nx !== a.x) a.heading = nx > a.x ? 1 : -1;
+    a.x = nx;
+    a.y = Math.floor(choice / e.width);
+  }
+  function onLand(s, a) {
+    const e = s.engine;
+    if (!e.rules.gravity || (e.rules.gravity === 0.5 && s.tick % 2)) return;
+    for (let n = 0; n < (e.rules.gravity === 2 ? 2 : 1); n++) {
+      const y = a.y + 1;
+      if (y >= e.height) return;
+      const id = e.sample(a.x, y);
+      if (!id || wet(id) || e.materialProperties[id].transport === 'gas') {
+        a.y = y;
+        if (wet(id)) return;
+      } else {
+        if (s.tick % 6 === 0)
+          for (const dx of [a.heading, -a.heading]) {
+            if (a.x + dx >= 0 && a.x + dx < e.width && wet(e.sample(a.x + dx, a.y))) {
+              a.x += dx;
+              a.heading = dx;
+              break;
+            }
+          }
+        return;
+      }
+    }
+  }
+  function breed(s, a) {
+    if (!s.engine.rules.growth || a.energy < 98 || a.cooldown || a.saltStress > 12 || s.agents.length >= 96)
+      return;
+    const other = s.agents.find(
+      (b) =>
+        b !== a &&
+        b.type === 'fish' &&
+        !b.cooldown &&
+        b.energy >= 88 &&
+        b.saltStress <= 12 &&
+        Math.abs(b.x - a.x) + Math.abs(b.y - a.y) <= 1 &&
+        wet(s.read(b.x, b.y)),
+    );
+    if (!other) return;
+    s.spawn('fish', a.x, a.y, [a, other]);
+    a.cooldown = other.cooldown = 85;
+    a.energy -= 25;
+    other.energy -= 20;
+    s.counters.births++;
+  }
+
+  function step(s, a, heatContact = 0) {
+    const e = s.engine,
+      period = 9 - a.genes.agility,
+      active = (s.tick + a.id) % period === 0;
+    const habitat = sample(e, a.x, a.y, active && a.energy < 98);
+    a.salinity = habitat.salinity;
+    const temp = e.temperature[a.y * e.width + a.x],
+      concentrated = habitat.wet && habitat.salinity > 18;
+    if (concentrated) {
+      const dose = habitat.salinity >= 70 ? 3 : habitat.salinity >= 40 ? 2 : s.tick % 2;
+      a.saltStress = clamp(a.saltStress + dose, 0, 100);
+    } else if (habitat.wet) {
+      a.saltStress = Math.max(0, a.saltStress - (habitat.salinity <= 8 ? 3 : 1));
+    }
+    a.breath = clamp(a.breath + (habitat.wet ? 3 : -2), 0, 90);
+    a.chill = clamp(a.chill + (temp < 1 ? (temp <= -12 ? 3 : 1) : -3), 0, 90);
+    const heat = Math.max(
+      heatContact,
+      temp > 40 && s.tick % 3 === 0 ? Math.min(15, 1 + Math.floor((temp - 40) / 10)) : 0,
+    );
+    const air = a.breath === 0 ? 2 : 0,
+      cold = a.chill >= 65 && s.tick % 2 === 0 ? 2 : 0;
+    const salt = concentrated && a.saltStress >= 65 && s.tick % 2 === 0 ? (a.saltStress >= 90 ? 2 : 1) : 0;
+    const damage = heat + air + cold + salt;
+    a.condition =
+      heat || temp > 40
+        ? 'heat'
+        : !habitat.wet && a.breath < 85
+          ? 'air'
+          : a.chill >= 45
+            ? 'cold'
+            : a.saltStress >= 15
+              ? 'salt'
+              : 'normal';
+    a.hurtTicks = damage ? 8 : Math.max(0, a.hurtTicks - 1);
+    a.health -= damage;
+    if (a.health <= 0) {
+      retire(s, a, heat ? 'heat' : air ? 'air' : cold ? 'cold' : 'salt');
+      return false;
+    }
+    if (!damage && habitat.wet && a.salinity < 10 && a.saltStress === 0 && a.chill === 0 && s.tick % 36 === 0)
+      a.health = Math.min(100, a.health + 1);
+    if (!habitat.wet) onLand(s, a);
+    if (!active) return true;
+    a.age++;
+    a.cooldown = Math.max(0, a.cooldown - e.rules.growth);
+    if (a.age % 6 === 0) a.energy--;
+    if (a.energy <= 0 || a.age > 1500 + a.genes.agility * 130) {
+      retire(s, a);
+      return false;
+    }
+    if (habitat.wet) {
+      feed(s, a);
+      swim(s, a, habitat);
+      breed(s, a);
+    }
+    return true;
+  }
+
+  const frames = [
+    [
+      '.......f....',
+      '..t..sggg...',
+      '.ttsbbbbgg..',
+      '..tcbaiaabee',
+      '.ttsllliiic.',
+      '..t..sfccb..',
+      '.......r....',
+    ],
+    [
+      '......ff....',
+      '.t...sggg...',
+      '..tsbbbbgg..',
+      '...cbaiaabee',
+      '..tsllliiic.',
+      '.t...sfccb..',
+      '........r...',
+    ],
+  ];
+  const palette = {
+    t: '#c58052',
+    s: '#525b57',
+    b: '#849b83',
+    g: '#597a73',
+    c: '#bd9d68',
+    a: '#ddae64',
+    i: '#ffe3a4',
+    l: '#d9c38d',
+    f: '#ce8d54',
+    r: '#c78356',
+    e: '#373f44',
+  };
+  const variants = new Map();
+  function pose(a, tick) {
+    const frame = Math.floor((tick + (a.id || 0)) / 5) % 2,
+      face = a.heading === -1 ? -1 : 1;
+    const key = frame * 2 + (face < 0 ? 1 : 0);
+    if (variants.has(key)) return variants.get(key);
+    const pixels = [];
+    frames[frame].forEach((row, y) => {
+      for (let x = 0; x < row.length; x++) {
+        if (row[x] !== '.') pixels.push([face * (x - 6), y - 3, row[x]]);
+      }
+    });
+    variants.set(key, pixels);
+    return pixels;
+  }
+  function draw(ctx, a, tick) {
+    for (const [dx, dy, key] of pose(a, tick)) {
+      ctx.fillStyle = a.saltStress >= 65 && key === 'b' ? '#b18b78' : palette[key];
+      ctx.fillRect(a.x + dx, a.y + dy, 1, 1);
+    }
+  }
+  let fishIcon;
+  function icon() {
+    if (fishIcon) return fishIcon;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 24;
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+    ctx.scale(2, 2);
+    draw(ctx, { id: 0, x: 6, y: 6, heading: 1, saltStress: 0 }, 0);
+    fishIcon = canvas.toDataURL('image/png');
+    return fishIcon;
+  }
+  window.MatterAquatic = Object.freeze({ item, spawn, canPlace, sample, step, pose, draw, icon });
+})();

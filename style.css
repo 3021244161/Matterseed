@@ -1711,4 +1711,7 @@ kbd {
 .probe-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 12px;margin:7px 0 16px}
 .probe-stat {display:flex;flex-direction:column;gap:3px;padding:5px 0;border-bottom:1px solid var(--border);font-size:12px}
 .probe-stat span {color:var(--muted)}.probe-stat strong {font-weight:600}
+#layer-tools {display:inline-flex;align-items:center;gap:4px;font-weight:400;letter-spacing:0}
+#erase-layer {max-width:102px;color:var(--text);background:var(--card);border:1px solid var(--border);border-radius:4px;font-size:11px}
+.device-fish {width:24px;height:24px;image-rendering:pixelated}
 @media(max-width:640px){.probe-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.tool-list{gap:1px}.tools{grid-template-columns:minmax(0,1fr) 87px}.tool{min-width:23px}}

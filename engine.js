@@ -8,6 +8,9 @@
     require('./botany.js');
     require('./thermal.js');
     require('./fluids.js');
+    require('./support.js');
+    require('./foliage.js');
+    require('./geology.js');
   }
   const physics = window.MatterPhysics;
 
@@ -132,7 +135,12 @@
     ['mycelium', '菌丝萌生', [SPORE, MUD], MYCELIUM, '让细小孢子落入潮湿的泥浆。'],
     ['sporulate', '孢子飞散', [MYCELIUM, STEAM], SPORE_DUST, '温暖的水汽会带起菌丝上的孢子尘。'],
     ['sporefall', '孢子沉降', [SPORE_DUST, WATER], SPORE, '水珠能够捕集飘浮的孢子尘。'],
-    ['peatbed', '泥炭沉积', [COMPOST, MUD], PEAT, '在泥浆中压入堆肥，形成湿地泥炭。'],
+    ['buried-wood', '埋木腐化', [WOOD, SOIL], 128, '将木材埋在至少四格湿润沉积层下，让它避光腐化成腐木。'],
+    ['buried-leaves', '埋叶腐解', [LEAF, SOIL], LITTER, '把叶片长期埋入四格以上潮湿的沉积物，等待组织死亡并形成枯叶。'],
+    ['peatbed', '泥炭沉积', [COMPOST, MUD], PEAT, '枯叶、腐木、腐殖质或堆肥在至少四格的湿润沉积盖层下，经过长期避光埋藏形成泥炭。'],
+    ['coalification', '泥炭成煤', [PEAT, SOIL], COAL, '保持泥炭湿润，将其埋在至少九格厚的沉积层下。持续埋藏会逐渐形成煤。'],
+    ['aquatic-silt', '藻质沉积', [ALGAE, SOIL], 133, '藻类或海草在四格以上潮湿盖层下死亡、分解并留下含水生有机质的细淤泥。'],
+    ['organic-oil', '有机泥生油', [133, SOIL], OIL, '将含水生有机质的细淤泥埋在至少十格厚的盖层下，保持湿润和适温，等待其成熟生油。'],
     ['charcoal', '泥炭炭化', [PEAT, FIRE], CHARCOAL, '用火烘热泥炭，使它炭化。'],
     ['meltwax', '蜂蜡熔化', [WAX, FIRE], WAX_LIQUID, '加热蜂蜡，让热蜡流入新的形状。'],
     ['waxcast', '冷凝蜡模', [WAX_LIQUID, ICE], WAX, '用冰冷却熔蜡，将蜡模定形。'],
@@ -176,14 +184,15 @@
   // First two columns are inputs; the output columns correspond to their locations.
   // null preserves a catalyst. The optional hook grows a structure or emits a byproduct.
   const contactRules = [
-    [WATER, LAVA, STEAM, OBSIDIAN, 'quench', 1, null, (e,a,b) => {
+    [WATER, LAVA, STEAM, OBSIDIAN, 'quench', 1, (e,a,b)=>e.temperature[b]>=590 && e.temperature[a]<100, (e,a,b) => {
       e.temperature[a]=135; e.temperature[b]=168;
       window.MatterThermal.touch(e,a); window.MatterThermal.touch(e,b);
     }],
     [WATER, SEED, null, null, 'germination'],
     [SOIL, WATER, MUD, AIR, 'loam', .12],
     [SAND, WATER, MUD, AIR, 'wet-sand', .22, null, (e, sand) => { e.moisture[sand]=90; }],
-    [STEAM, ICE, WATER, null, 'condense'],
+    [STEAM, ICE, WATER, null, 'condense',1,(e,a,b)=>e.temperature[b]<=0 && (e.temperature[a]+2*e.temperature[b])/3<85,
+      (e,a,b)=>{e.temperature[a]=Math.max(1,Math.min(40,22+Math.round(e.temperature[b]/4)));window.MatterThermal.touch(e,a);}],
     [SALT, ICE, AIR, WATER, 'brine'], [SALT, SNOW, AIR, WATER, 'brine'],
     [WATER, EMBER, STEAM, ASH, 'extinguish'],
     [ASH, WATER, MUD, AIR, 'settle'],
@@ -197,7 +206,8 @@
     [CHARCOAL, SPRING, null, WATER, 'filter'],
     [SALT, WATER, AIR, BRINE, 'dissolve'],
     [RUST, LAVA, MOLTEN, null, 'smelt', .65],
-    [MOLTEN, WATER, IRON, STEAM, 'cast'],
+    [MOLTEN, WATER, IRON, STEAM, 'cast',1,(e,a,b)=>e.temperature[a]>=570 && e.temperature[b]<100,
+      (e,a,b)=>{e.temperature[a]=185;e.temperature[b]=136;window.MatterThermal.touch(e,a);window.MatterThermal.touch(e,b);}],
     [MOLTEN, CLAY, null, CERAMIC, 'pottery'],
     [COMPOST, WATER, LOAM, AIR, 'soilcycle'],
     [SEED, LOAM, null, null, 'bloom'],
@@ -207,9 +217,8 @@
     [SPORE, MUD, MYCELIUM, null, 'mycelium'],
     [MYCELIUM, STEAM, null, SPORE_DUST, 'sporulate'],
     [SPORE_DUST, WATER, SPORE, null, 'sporefall'],
-    [COMPOST, MUD, PEAT, null, 'peatbed', .6],
     [WAX_LIQUID, ICE, WAX, null, 'waxcast'],
-    [CLOUD, STEAM, RAINCLOUD, AIR, 'saturate'],
+    [CLOUD, STEAM, RAINCLOUD, RAINCLOUD, 'saturate',1,(e,a,b)=>e.temperature[a]<92&&(3*e.temperature[a]+e.temperature[b])/4<100],
     [LAVA, STEAM, PUMICE, AIR, 'pumice', .35],
     [LAVA, PUMICE, null, LAVA, null, .05],
     [SPRING, CRYSTAL, CRYSTAL, null, 'crystallize', .4],
@@ -224,7 +233,8 @@
     const [a, b] = rule;
     contactTable[a * ruleWidth + b] = contactTable[b * ruleWidth + a] = rule;
   }
-  const defaults = () => ({gravity: 1, weather: 'clear', growth: 1});
+  const climates = [-30,5,20,45,120];
+  const defaults = () => ({gravity: 1, weather: 'clear', growth: 1, ambientTemperature:20});
   const validSeed = seed => Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff;
 
   class Engine {
@@ -256,7 +266,10 @@
       this.frameDirty = true;
       this.lastPhase = -1;
       this.fluids = new window.MatterFluids.FluidSolver(this,motion);
+      this.foliage=new window.MatterFoliage.Layer(this);
+      this.supportAnchors = scene.supportAnchors || [];
       this.rules = defaults();
+      if(climates.includes(scene.ambientTemperature))this.rules.ambientTemperature=scene.ambientTemperature;
       this.lastGrowth = this.rules.growth;
       this.spring = scene.spring || null;
       this.tick = 0;
@@ -279,6 +292,8 @@
       }
       physics.rebuild(this);
       window.MatterThermal.rebuild(this);
+      this.support = new window.MatterSupport.Solver(this,motion,this.supportAnchors);
+      this.geology = new window.MatterGeology.Solver(this);
       this.render();
     }
 
@@ -324,7 +339,9 @@
       if (!Number.isInteger(i) || i < 0 || i >= this.cells.length || !Number.isInteger(id) || !elements[id]) return;
       this.hasWork = true;
       this.frameDirty = true;
-      const old = this.cells[i];
+      this.foliage.beforeWrite(i,id);
+      const old = this.cells[i], previousBurial=this.burialAge[i],previousOrigin=this.organicOrigin[i]||
+        (old===SEED?window.MatterGeology.originOf(this.plantKind[i]):0);
       this.cells[i] = id;
       physics.resetParticle(this, i, id, old);
       window.MatterThermal.touch(this, i);
@@ -334,6 +351,9 @@
       this.life[i] = this.duration(id);
       this.processed[i] = this.tick;
       this.wake(i);
+      this.support.changed(i,old,id);
+      this.foliage.afterWrite(i);
+      this.geology.changed(i,old,this.cells[i],previousOrigin,previousBurial);
     }
 
     unlock(id) {
@@ -356,7 +376,8 @@
       physics.updateLight(this);
       return {x,y,id,material:elements[id],properties:materialProperties[id],temperature:this.temperature[i],
         moisture:this.moisture[i],light:this.light[i],charge:this.charge[i],corrosion:this.corrosion[i],
-        burning:this.burning[i],plant:window.MatterBotany.describe(this,i)};
+        burning:this.burning[i],burialAge:this.burialAge[i],organicOrigin:this.organicOrigin[i],
+        plant:window.MatterBotany.describe(this,i),foliage:this.foliage.at(i)};
     }
 
     vapor(i, id = STEAM) {
@@ -377,6 +398,7 @@
     }
 
     paint(x, y, radius, id, tool = 'brush', maxChanges = Infinity) {
+      this.paintBlocked = '';
       x = Math.round(x);
       y = Math.round(y);
       radius = Math.max(0, Math.min(64, Number(radius) || 0));
@@ -390,24 +412,24 @@
         const i = gy * this.width + gx;
         const current = this.cells[i];
         const oldLife = this.life[i], oldTemperature = this.temperature[i];
-        if (tool === 'erase' || (id === AIR && tool === 'brush')) {
+        if(tool==='erase-plants'){
+          if(this.foliage.erase(i))changed++;
+          if(changed>=maxChanges)return changed;
+          continue;
+        }
+        if(tool==='erase-matter' && window.MatterFoliage.isLeaf(current))continue;
+        if (tool === 'erase' || tool==='erase-matter' || (id === AIR && tool === 'brush')) {
           if (current !== AIR) this.write(i, AIR);
         } else if (tool === 'heat' || tool === 'cool') {
           this.thermal(i, tool === 'heat');
         } else if (tool === 'charge') {
           if (physics.energize(this,i)) { changed++; this.frameDirty=true; }
         } else if (tool === 'brush') {
-          if (current === AIR || (isGas(current) && current !== id)) {
+          if (current === AIR || this.foliage.accepts(i,id) || (isGas(current) && current !== id)) {
             if (!window.MatterBotany.paint(this,i,id)) this.write(i,id);
           }
           else if (id === FIRE && this.materialProperties[current].flammability) window.MatterThermal.exposeFlame(this, i);
-          else if (window.MatterBotany.isCrop(id) && (current === WATER || current === BRINE)) {
-            const above=this.neighbor(i,ABOVE);
-            if(above>=0 && this.cells[above]===AIR) {
-              window.MatterBotany.paint(this,above,id);
-              changed++;
-            }
-          }
+          else if (window.MatterBotany.isCrop(id) && isLiquid(current)) window.MatterBotany.sowSubmerged(this,i,id);
           else if (id === WATER && window.MatterBotany.isSeed(current)) {
             // Place real water next to the grain. Normal growth timing and contact rules
             // then apply, including when the player planted during a growth pause.
@@ -424,6 +446,8 @@
     react(first, second) {
       if (second < 0 || !this.cells[second]) return false;
       const low = this.cells[first], high = this.cells[second];
+      if((low===LAVA && this.temperature[first]<590)||(high===LAVA && this.temperature[second]<590)||
+         (low===MOLTEN && this.temperature[first]<570)||(high===MOLTEN && this.temperature[second]<570))return false;
       // Corrosion accumulates surface damage even after a metal comes to rest.
       if ((low===IRON && high===BRINE) || (low===BRINE && high===IRON)) return false;
       const wetSandContact = (low === SAND && high === WATER) || (low === WATER && high === SAND);
@@ -450,6 +474,7 @@
     }
 
     swap(from, to) {
+      this.foliage.beforeSwap(from,to);
       const cells = this.cells, colors = this.colors, life = this.life, created = this.created;
       const id = cells[to], color = colors[to], time = life[to], made = created[to];
       cells[to] = cells[from]; colors[to] = colors[from]; life[to] = life[from]; created[to] = created[from];
@@ -464,6 +489,9 @@
       physics.exchange(this, from, to);
       window.MatterThermal.touch(this, from);
       window.MatterThermal.touch(this, to);
+      this.support.exchanged(from,to,cells[to],cells[from]);
+      this.foliage.afterSwap(from,to);
+      this.geology.touch(from);this.geology.touch(to);
     }
 
     canSink(id, to) { return this.fluids.canSink(id, to); }
@@ -472,34 +500,36 @@
     gas(i, id, side) {
       if (id === RAINCLOUD || id === CLOUD) {
         if (this.life[i] > 0) this.life[i]--;
-        if (id === RAINCLOUD && this.tick % 6 === 0) {
+        if (id === RAINCLOUD && this.tick % 6 === 0 || !this.life[i]) {
           const below = this.neighbor(i, BELOW);
-          if (below >= 0 && !this.cells[below]) { this.write(below, WATER); this.unlock('rainfall'); }
+          const temp=this.temperature[i], target=below>=0&&(!this.cells[below]||this.foliage.accepts(below,WATER))?below:i;
+          if(target!==i)this.write(i,AIR);
+          this.write(target,WATER);
+          this.temperature[target]=Math.max(1,Math.min(98,temp));
+          window.MatterThermal.touch(this,target);
+          if(id===RAINCLOUD)this.unlock('rainfall');
+          return;
         }
-        if (!this.life[i]) { this.write(i, AIR); return; }
         if (this.tick % 8 === 0) {
           const drift = this.neighbor(i, RIGHT);
-          if (drift >= 0 && !this.cells[drift]) this.swap(i, drift);
+          if (drift >= 0 && (!this.cells[drift]||this.foliage.accepts(drift,id))) this.swap(i, drift);
         }
         return;
       }
-      if (id === STEAM && (this.life[i] <= 2 || (i < this.width * 3 && this.random() < .22))) {
-        this.write(i, CLOUD); this.unlock('cloud'); return;
-      }
       if (id === SPORE_DUST && this.life[i] <= 1) { this.write(i, SPORE); return; }
-      if (this.life[i] === 0 || (i < this.width && this.random() < .2)) {
+      if (id !== STEAM && (this.life[i] === 0 || (i < this.width && this.random() < .2))) {
         const result = id === FIRE && this.random() < .22 ? SMOKE : id === SPORE_DUST ? SPORE : AIR;
         this.write(i, result);
         return;
       }
-      this.life[i]--;
+      if(this.life[i])this.life[i]--;
       if (id === FIRE && (window.MatterThermal.cling(this, i) || this.random() < .57)) return;
       const above = this.neighbor(i, ABOVE);
       const lateral = this.neighbor(i, side);
       const diagonal = lateral >= 0 ? this.neighbor(lateral, ABOVE) : -1;
       const drift = this.random() < .28;
       for (const target of drift ? [diagonal, above, lateral] : [above, diagonal, lateral]) {
-        if (target >= 0 && this.cells[target] === AIR) { this.swap(i, target); return; }
+        if (target >= 0 && (this.cells[target] === AIR||this.foliage.accepts(target,id))) { this.swap(i, target); return; }
       }
     }
 
@@ -561,7 +591,11 @@
       this.discovered.clear();
       physics.step(this);
       window.MatterThermal.step(this);
+      this.foliage.step();
       window.MatterBotany.step(this);
+      this.geology.step();
+      if(this.collectLoads)this.externalLoads=this.collectLoads();
+      this.support.step();
       if (!this.tick) { this.processed.fill(0); this.tick = 1; }
       if (this.lastGrowth !== this.rules.growth) {
         this.lastGrowth = this.rules.growth;
@@ -630,7 +664,17 @@
             (color >>> 8 & 255) * opacity + (bg >>> 8 & 255) * (1 - opacity),
             (color >>> 16 & 255) * opacity + (bg >>> 16 & 255) * (1 - opacity));
         }
+        if(this.plantStress[i]>32){
+          const fade=this.plantStress[i]/420;
+          color=pack((color&255)*(1-fade)+155*fade,((color>>>8)&255)*(1-fade)+118*fade,((color>>>16)&255)*(1-fade)+64*fade);
+        }
         this.pixels[i] = color;
+      }
+      for(const [i,leaf] of this.foliage.layers){
+        const front=this.pixels[i],back=leaf.color;
+        const through=materialProperties[this.cells[i]].transmission*.62;
+        if(through>0)this.pixels[i]=pack((front&255)*(1-through)+(back&255)*through,
+          ((front>>>8)&255)*(1-through)+((back>>>8)&255)*through,((front>>>16)&255)*(1-through)+((back>>>16)&255)*through);
       }
       this.ctx.putImageData(this.frame, 0, 0);
     }
@@ -650,17 +694,20 @@
           this.life[i], this.active[i] | this.created[i] << 1);
         i = end;
       }
-      return {version: 2, fields:physics.encode(this), width: this.width, height: this.height, tick: this.tick,
+      const geologyFields=[];
+      for(let i=0;i<this.cells.length;i++)if(this.burialAge[i]||this.organicOrigin[i])geologyFields.push([i,this.burialAge[i],this.organicOrigin[i]]);
+      return {version: 3, fields:physics.encode(this), geologyFields, foliage:this.foliage.snapshot(), width: this.width, height: this.height, tick: this.tick,
         seed: this.randomState, rules: {...this.rules}, lastGrowth: this.lastGrowth, data: base64(Uint8Array.from(bytes))};
     }
 
     restore(snapshot) {
-      if (!snapshot || ![1,2].includes(snapshot.version) || (snapshot.version === 2 && typeof snapshot.fields !== 'string') || !validSeed(snapshot.seed) || !validSeed(snapshot.tick) ||
+      if (!snapshot || ![1,2,3].includes(snapshot.version) || (snapshot.version >= 2 && typeof snapshot.fields !== 'string') || !validSeed(snapshot.seed) || !validSeed(snapshot.tick) ||
         snapshot.width !== this.width || snapshot.height !== this.height ||
         typeof snapshot.data !== 'string' || snapshot.data.length > this.cells.length * 12) throw new Error('存档与当前世界不兼容');
       if ((snapshot.lastGrowth !== undefined && ![0, 1, 2].includes(snapshot.lastGrowth)) ||
         snapshot.rules !== undefined && (!snapshot.rules || ![0, .5, 1, 2].includes(snapshot.rules.gravity) ||
-        !['clear', 'rain', 'snow'].includes(snapshot.rules.weather) || ![0, 1, 2].includes(snapshot.rules.growth))) {
+        !['clear', 'rain', 'snow'].includes(snapshot.rules.weather) || ![0, 1, 2].includes(snapshot.rules.growth) ||
+        (snapshot.rules.ambientTemperature!==undefined && !climates.includes(snapshot.rules.ambientTemperature)))) {
         throw new Error('存档中的世界规则无效');
       }
       const bytes = Uint8Array.from(atob(snapshot.data), c => c.charCodeAt(0));
@@ -685,7 +732,19 @@
         i = end;
       }
       if (i !== size) throw new Error('存档中的世界尺寸不正确');
-      const restoredFields=physics.decode(cells,materialProperties,snapshot.version===2?snapshot.fields:undefined);
+      const restoredFields=physics.decode(cells,materialProperties,snapshot.version>=2?snapshot.fields:undefined,snapshot.version);
+      if(snapshot.version===3 && snapshot.geologyFields!==undefined){
+        const rows=snapshot.geologyFields;let previous=-1;
+        if(!Array.isArray(rows)||rows.length>size)throw new Error('地质记录长度无效');
+        for(const row of rows){
+          if(!Array.isArray(row)||row.length!==3||!row.every(Number.isInteger))throw new Error('无效的地质记录');
+          const [index,age,origin]=row;
+          if(index<=previous||index>=size||age<0||age>65535||origin<0||origin>2||!cells[index])throw new Error('地质记录超出范围');
+          restoredFields.burialAge[index]=age;restoredFields.organicOrigin[index]=origin;previous=index;
+        }
+      }
+      if(snapshot.version===3 && !Array.isArray(snapshot.foliage))throw new Error('存档缺少植被层');
+      const restoredFoliage=this.foliage.decode(snapshot.version===3?snapshot.foliage:undefined,cells);
       if(snapshot.version===1){
         for(let j=0;j<size;j++)if(isMetal(cells[j]) && life[j]) {
           restoredFields.temperature[j]=20+life[j];
@@ -694,10 +753,11 @@
       }
       this.cells = cells; this.colors = colors; this.life = life; this.active = active; this.created = created;
       Object.assign(this,restoredFields);
+      this.foliage.layers=restoredFoliage;
       this.tick = snapshot.tick >>> 0;
       this.randomState = (snapshot.seed >>> 0) || 0x2468ace;
-      if(snapshot.version===1){
-        // Old checkpoints could mark an inclined liquid surface as completely at rest.
+      if(snapshot.version<3){
+        // Reevaluate suspended grains and fluid piles written by earlier movement rules.
         for(let j=0;j<size;j++)if(isLiquid(cells[j]) || isLoose(cells[j]))active[j]=1;
       }
       this.hasWork = active.includes(1);
@@ -706,11 +766,14 @@
       if ([0, .5, 1, 2].includes(snapshot.rules?.gravity)) this.rules.gravity = snapshot.rules.gravity;
       if (['clear', 'rain', 'snow'].includes(snapshot.rules?.weather)) this.rules.weather = snapshot.rules.weather;
       if ([0, 1, 2].includes(snapshot.rules?.growth)) this.rules.growth = snapshot.rules.growth;
+      if(climates.includes(snapshot.rules?.ambientTemperature))this.rules.ambientTemperature=snapshot.rules.ambientTemperature;
       this.lastGrowth = snapshot.lastGrowth ?? this.rules.growth;
       this.discovered.clear();
       this.processed.fill(0);
       physics.rebuild(this);
       window.MatterThermal.rebuild(this);
+      this.support.rebuild();
+      this.geology.rebuild();
       this.render();
     }
   }

@@ -112,9 +112,11 @@
     const level = seed?.engine;
     if (
       seed?.format !== FORMAT ||
-      ![1, 2].includes(seed.version) ||
-      (seed.version === 2 &&
-        (level?.version !== 2 || typeof level.fields !== 'string' || level.fields.length > 1600000)) ||
+      ![1, 2, 3].includes(seed.version) ||
+      (seed.version >= 2 &&
+        (level?.version !== seed.version ||
+          typeof level.fields !== 'string' ||
+          level.fields.length > 1750000)) ||
       !string(seed.name, 48) ||
       !Object.hasOwn(BIOMES, seed.biome) ||
       !Number.isInteger(seed.seed) ||

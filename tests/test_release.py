@@ -23,7 +23,7 @@ class ReleaseTests(unittest.TestCase):
     def test_archive_contains_exact_local_runtime_and_license(self):
         (self.source / ".env").write_text("unrelated file", encoding="utf-8")
         archive, digest = release.build(self.source, self.output)
-        self.assertEqual(archive.name, "Matterseed-1.1.0-web.zip")
+        self.assertEqual(archive.name, "Matterseed-1.2.0-web.zip")
         self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), digest)
         sidecar = self.output / (archive.name + ".sha256")
         self.assertEqual(sidecar.read_text(encoding="ascii").split(), [digest, archive.name])

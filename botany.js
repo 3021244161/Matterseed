@@ -97,6 +97,35 @@
     matureStage = 78;
   const tissue = new Uint8Array(256);
   for (const id of [WOOD, 107, 128, ...crops.keys()]) tissue[id] = 1;
+  const foliage = new Uint8Array(256);
+  for (const id of crops.keys()) if (!native.has(id)) foliage[id] = 1;
+  const livingWood = 0xff497c64;
+  const LITTER = 40,
+    COMPOST = 41,
+    ROTTEN = 128;
+  const OK = 0,
+    DRY = 1,
+    DARK = 2,
+    NO_BED = 3,
+    FRESH_LOST = 4,
+    SALT_LOST = 5;
+  const CHILL = 6,
+    HEAT = 7,
+    FROST_DAMAGE = 8,
+    HEAT_DAMAGE = 9;
+  const reasons = [
+    '',
+    '根区缺水',
+    '光照不足',
+    '根系失去基质',
+    '缺少淡水栖地',
+    '缺少盐水栖地',
+    '持续低温',
+    '持续高温',
+    '低温冻伤',
+    '高温灼伤',
+  ];
+  const stressRate = [0, 9, 8, 16, 14, 14, 9, 12, 64, 80];
   const matures = new Uint8Array(256);
   for (const id of [18, 38, 39, 43, 106, 111, 113, 114, 120, 121, 122, 128, 130, 131, 182, 190])
     matures[id] = 1;
@@ -127,6 +156,19 @@
     ) {
       below = e.neighbor(below, 3);
       if (below >= 0 && terrestrial.has(e.cells[below]) && acceptedBed(kind, e.cells[below])) return below;
+    }
+    return -1;
+  }
+  function establishedBed(e, i, kind) {
+    const bed = seedBed(e, i, kind);
+    if (bed >= 0 && acceptedBed(kind, e.cells[bed])) return bed;
+    // A grown plant can root through a thicker mat of turf, provided it is
+    // continuous all the way to real soil. A suspended crown supplies no bed.
+    let below = e.neighbor(i, 3);
+    for (let depth = 0; depth < 6 && below >= 0; depth++) {
+      if (acceptedBed(kind, e.cells[below])) return below;
+      if (e.cells[below] !== LEAF && e.cells[below] !== MOSS) break;
+      below = e.neighbor(below, 3);
     }
     return -1;
   }
@@ -166,6 +208,10 @@
     e.plantKind[i] = profile.kind;
     return true;
   }
+  function sowSubmerged(e, i, id) {
+    if (!crops.has(id) || !e.fluids.makeRoom(i)) return false;
+    return paint(e, i, id);
+  }
   function sowAt(gx, gy, x, y, radius) {
     if (radius < 3 || (gx === x && gy === y)) return true;
     // A large sowing brush broadcasts a handful of grains across its footprint.
@@ -184,8 +230,12 @@
     if (i < 0) return false;
     const old = e.cells[i],
       aquatic = ['fresh', 'marine'].includes(crops.get(kind)?.bed);
+    if (water.has(old) && window.MatterFoliage.isLeaf(id)) return e.foliage.growLeaf(i, id);
     if (old !== 0 && !native.has(old) && !(aquatic && water.has(old))) return false;
-    e.write(i, id);
+    // Growing into submerged space must displace its real water and cannot
+    // overwrite a different plant hidden in the same cell.
+    if (water.has(old) && (covered(e, i) || !e.fluids.makeRoom(i))) return false;
+    e.write(i, id, id === WOOD ? livingWood : undefined);
     return true;
   }
   function stalk(kind) {
@@ -195,15 +245,21 @@
     if (bed === 'fresh' || bed === 'marine') return LEAF;
     return WOOD;
   }
+  function covered(e, i) {
+    return i >= 0 && e.foliage?.layers.size ? e.foliage.at(i) : null;
+  }
+  function livingAt(e, i) {
+    return i < 0 ? 0 : e.foliage?.plantAt(i) || e.cells[i];
+  }
   function seedProgress(e, i, kind, amount) {
+    const old = e.growthAge[i];
+    if (old >= matureStage) return;
     const soil = seedBed(e, i, kind);
     if (limitations(e, i, kind, soil)) return;
     const substrate = e.cells[soil];
     if (kind === 7) kind = substrate === 37 || substrate === 155 ? FLOWER : LEAF;
     // Spores in humus produce a fruiting body. Ordinary moist mud produces mycelium.
     if (kind === 43 && substrate === 132) kind = 130;
-    const old = e.growthAge[i];
-    if (old >= matureStage) return;
     const next = Math.min(old + amount, matureStage);
     const crossing = (t) => old < t && next >= t;
     const stem = position(e, i, 0, -1),
@@ -213,15 +269,15 @@
     // Keep the seed in place until it has actually rooted. Later writes are done
     // one cell per milestone, and an excavated or obstructed stem cannot grow a crown.
     if (crossing(rootStage)) {
-      e.write(i, axis, axis === WOOD ? 0xff497c64 : undefined);
+      e.write(i, axis, axis === WOOD ? livingWood : undefined);
     } else if (crossing(stemStage)) {
       if (!growInto(e, stem, axis, kind)) return;
     } else if (crossing(leafStage)) {
-      if (e.cells[stem] !== axis) return;
+      if (livingAt(e, stem) !== axis) return;
       if (!growInto(e, crown, tip, kind)) return;
       if (kind === LEAF || kind === FLOWER) e.unlock('germination');
     } else if (crossing(crownStage)) {
-      if (e.cells[stem] !== axis || e.cells[crown] !== tip) return;
+      if (livingAt(e, stem) !== axis || livingAt(e, crown) !== tip) return;
       const side = i % 2 === 0 ? 1 : -1;
       let leaf = position(e, i, side, -1);
       if (!growInto(e, leaf, tip, kind)) {
@@ -229,8 +285,10 @@
         growInto(e, leaf, tip, kind);
       }
     } else if (crossing(matureStage)) {
-      if (e.cells[stem] !== axis || e.cells[crown] !== tip) return;
-      e.write(crown, kind);
+      if (livingAt(e, stem) !== axis || livingAt(e, crown) !== tip) return;
+      if (covered(e, crown)) {
+        if (!e.foliage.changeLeaf?.(crown, kind)) return;
+      } else e.write(crown, kind);
       if (kind === FLOWER && (substrate === LOAM || substrate === 155)) e.unlock('bloom');
       const key = growthKeys.get(kind)?.find(([bed]) => bed === substrate)?.[1];
       if (key) e.unlock(key);
@@ -272,7 +330,205 @@
     return true;
   }
 
+  function temperatureCause(temperature) {
+    if (temperature >= 62) return HEAT_DAMAGE;
+    if (temperature <= -22) return FROST_DAMAGE;
+    if (temperature > 42) return HEAT;
+    if (temperature < 2) return CHILL;
+    return OK;
+  }
+
+  function owner(e, i) {
+    if (e.plantKind[i] && e.growthAge[i] >= rootStage) return i;
+    const rootAt = (dx, dy) => {
+      const root = position(e, i, dx, dy);
+      if (root < 0) return -1;
+      const layer = covered(e, root),
+        kind = layer?.plantKind ?? e.plantKind[root];
+      if (!kind || (layer?.growthAge ?? e.growthAge[root]) < stemStage) return -1;
+      if (dy === 2 && livingAt(e, root - e.width) !== stalk(kind)) return -1;
+      return root;
+    };
+    for (const [dx, dy] of [
+      [0, 1],
+      [0, 2],
+      [1, 1],
+      [-1, 1],
+    ]) {
+      const root = rootAt(dx, dy);
+      if (root >= 0) return root;
+    }
+    return -1;
+  }
+
+  function waterBeside(e, i, bed, accepted) {
+    if (bed >= 0 && accepted.has(e.cells[bed])) return true;
+    for (let d = 0; d < 4; d++) {
+      const n = e.neighbor(i, d);
+      if (n >= 0 && accepted.has(e.cells[n])) return true;
+    }
+    return false;
+  }
+
+  function rootCondition(e, i, kind, bed) {
+    const thermal = temperatureCause(covered(e, i)?.temperature ?? e.temperature[i]);
+    if (thermal) return thermal;
+    const ecology = crops.get(kind)?.bed;
+    if (ecology === 'fresh' && !waterBeside(e, i, bed, fresh)) return FRESH_LOST;
+    if (ecology === 'marine' && !waterBeside(e, i, bed, saltWater)) return SALT_LOST;
+    if (bed < 0 || !acceptedBed(kind, e.cells[bed])) return NO_BED;
+    const damp = e.moisture[bed];
+    if (damp < (ecology === 'fungus' ? 26 : 19) && !waterBeside(e, i, bed, water)) return DRY;
+    if (ecology !== 'fungus') {
+      let light = e.light[i];
+      // A mature plant captures light at its actual leaves, not just at its
+      // shaded root. Opaque objects above the stem cannot donate their incident light.
+      for (const [dx, dy] of [
+        [0, -1],
+        [0, -2],
+        [-1, -1],
+        [1, -1],
+      ]) {
+        const at = position(e, i, dx, dy);
+        if (at >= 0 && (foliage[livingAt(e, at)] || e.colors[at] === livingWood))
+          light = Math.max(light, e.light[at]);
+      }
+      if (light < 18) return DARK;
+    }
+    return OK;
+  }
+
+  function shadedByConstruction(e, i) {
+    if (e.light[i] >= 7) return false;
+    // Overlapping crowns share the same skylight column. Inspect it at most
+    // once during this tick, even if an entire grove lies under one new roof.
+    const x = i % e.width;
+    if (!e.nativeShade || e.nativeShade.cells !== e.cells)
+      e.nativeShade = {
+        cells: e.cells,
+        tick: new Float64Array(e.width).fill(-1),
+        mask: new Uint8Array(e.cells.length),
+      };
+    const cache = e.nativeShade;
+    if (cache.tick[x] !== e.tick) {
+      let constructed = 0;
+      for (let at = x; at < e.cells.length; at += e.width) {
+        cache.mask[at] = constructed;
+        const id = e.cells[at];
+        if (!tissue[id] && e.materialProperties[id].transmission < 0.12) constructed = e.created[at];
+      }
+      cache.tick[x] = e.tick;
+    }
+    return !!cache.mask[i];
+  }
+
+  function looseCondition(e, i, id, layer) {
+    const thermal = temperatureCause(layer?.temperature ?? e.temperature[i]);
+    if (thermal) return thermal;
+    // Authored canopies represent established habitat. Their disconnected
+    // pixel highlights are still vulnerable to a lethal climate or a new roof.
+    if (!(layer?.created ?? e.created[i])) {
+      if ((layer?.moisture ?? e.moisture[i]) < 4) return DRY;
+      if (crops.get(id)?.bed !== 'fungus' && shadedByConstruction(e, i)) return DARK;
+      return OK;
+    }
+    const parent = owner(e, i);
+    if (parent >= 0) return OK; // Its marked root accounts for shared soil and light.
+    const below = e.neighbor(i, 3);
+    if (
+      (id === WOOD && e.colors[i] === livingWood) ||
+      (below >= 0 && e.cells[below] === WOOD && e.colors[below] === livingWood)
+    )
+      return NO_BED;
+    const kind = id === WOOD ? LEAF : id,
+      soil = establishedBed(e, i, kind);
+    const bed = soil >= 0 ? soil : support(e, i, kind);
+    return rootCondition(e, i, kind, bed);
+  }
+
+  function retireTissue(e, i) {
+    if (covered(e, i)) {
+      e.foliage.wither(i);
+      return;
+    }
+    const id = e.cells[i];
+    e.write(i, id === WOOD ? ROTTEN : crops.get(id)?.bed === 'fungus' ? COMPOST : LITTER);
+  }
+
+  function retireRoot(e, i, kind) {
+    // Only the local shoot made by this root is affected. An adjoining
+    // independent root and the surrounding meadow keep their own life cycles.
+    const axis = stalk(kind),
+      stem = position(e, i, 0, -1),
+      crown = position(e, i, 0, -2);
+    const s = covered(e, stem),
+      c = covered(e, crown);
+    if (
+      stem >= 0 &&
+      livingAt(e, stem) === axis &&
+      (s?.created ?? e.created[stem]) &&
+      !(s?.plantKind ?? e.plantKind[stem])
+    ) {
+      if (
+        crown >= 0 &&
+        (c?.created ?? e.created[crown]) &&
+        !(c?.plantKind ?? e.plantKind[crown]) &&
+        (livingAt(e, crown) === kind || livingAt(e, crown) === LEAF || livingAt(e, crown) === 43)
+      )
+        retireTissue(e, crown);
+      retireTissue(e, stem);
+    }
+    // Other side leaves lose support after the root is gone and decay on their own clocks.
+    retireTissue(e, i);
+  }
+
+  function environment(e) {
+    // Visit a stripe each tick. Each living cell takes one observation every
+    // twelve simulation steps, including while the world's growth clock is paused.
+    const state = e.plantStress;
+    if (!state) return;
+    for (let y = e.tick % 12; y < e.height; y += 12) {
+      const end = (y + 1) * e.width;
+      for (let i = y * e.width; i < end; i++) {
+        const layer = covered(e, i),
+          id = layer ? livingAt(e, i) : e.cells[i];
+        const kind = layer?.plantKind ?? e.plantKind[i],
+          age = layer?.growthAge ?? e.growthAge[i];
+        const root = kind && age >= rootStage && !native.has(id);
+        if (!root && !foliage[id] && !(id === WOOD && e.colors[i] === livingWood)) continue;
+        let cause;
+        if (root) {
+          const bed = establishedBed(e, i, kind);
+          cause = rootCondition(e, i, kind, bed);
+          // Transpiration slowly consumes bound water. A nearby watercourse
+          // replenishes the bed through the existing moisture solver.
+          if (
+            age >= matureStage &&
+            bed >= 0 &&
+            !water.has(e.cells[bed]) &&
+            e.moisture[bed] > 0 &&
+            (Math.floor(e.tick / 12) + i) % 4 === 0
+          )
+            e.moisture[bed]--;
+        } else {
+          cause = looseCondition(e, i, id, layer);
+        }
+        const old = layer?.plantStress ?? state[i],
+          next = cause ? Math.min(255, old + stressRate[cause]) : Math.max(0, old - 12);
+        if (next === old) continue;
+        if (old >> 5 !== next >> 5) e.frameDirty = true;
+        if (layer) e.foliage.setStress(i, next);
+        else state[i] = next;
+        if (next >= 224) {
+          if (root) retireRoot(e, i, kind);
+          else retireTissue(e, i);
+        }
+      }
+    }
+  }
+
   function step(e) {
+    environment(e);
     if (!e.rules.growth || e.tick % 2) return;
     const amount = 2 * e.rules.growth;
     for (let i = e.cells.length - 1; i >= 0; i--) {
@@ -294,26 +550,33 @@
 
   function describe(e, i) {
     if (i < 0 || i >= e.cells.length) return null;
-    let kind = seedKind(e, i);
-    if (!kind && tissue[e.cells[i]]) {
-      // All visible shoots emitted by a root lie on its stem, crown or first side branch.
-      for (const [dx, dy] of [
-        [0, 1],
-        [0, 2],
-        [1, 1],
-        [-1, 1],
-      ]) {
-        const root = position(e, i, dx, dy);
-        if (root < 0 || !e.plantKind[root] || e.growthAge[root] < stemStage) continue;
-        if (dy === 2 && e.cells[root - e.width] !== stalk(e.plantKind[root])) continue;
+    const sampled = i,
+      cell = covered(e, i),
+      sampledId = livingAt(e, i);
+    let kind = cell?.plantKind || seedKind(e, i);
+    if (!kind && tissue[sampledId]) {
+      const root = owner(e, i);
+      if (root >= 0) {
         i = root;
-        kind = e.plantKind[i];
-        break;
+        kind = covered(e, i)?.plantKind || e.plantKind[i];
       }
     }
-    if (!kind) return null;
-    const age = e.growthAge[i],
-      bed = seedBed(e, i, kind);
+    if (!kind) {
+      const id = sampledId;
+      if (!foliage[id] && !(id === WOOD && e.colors[i] === livingWood)) return null;
+      const stress = cell?.plantStress ?? e.plantStress?.[i] ?? 0;
+      return {
+        kind: id,
+        stage: '成株组织',
+        age: cell?.growthAge ?? e.growthAge[i],
+        root: null,
+        stress,
+        reason: reasons[looseCondition(e, i, id, cell)] || (stress ? '正在恢复' : ''),
+      };
+    }
+    const rootLayer = covered(e, i);
+    const age = rootLayer?.growthAge ?? e.growthAge[i],
+      bed = age >= rootStage ? establishedBed(e, i, kind) : seedBed(e, i, kind);
     const stage =
       age < rootStage
         ? '种子'
@@ -324,11 +587,23 @@
             : age < matureStage
               ? '展叶'
               : '成熟';
-    return { kind, stage, age, root: i, reason: age < matureStage ? limitations(e, i, kind, bed) : '' };
+    const stress = Math.max(
+      rootLayer?.plantStress ?? e.plantStress?.[i] ?? 0,
+      cell?.plantStress ?? e.plantStress?.[sampled] ?? 0,
+    );
+    const sampledTemperature =
+      sampled !== i ? temperatureCause(cell?.temperature ?? e.temperature[sampled]) : OK;
+    const reason =
+      age < rootStage
+        ? limitations(e, i, kind, bed)
+        : reasons[sampledTemperature || rootCondition(e, i, kind, bed)] ||
+          (stress ? '正在恢复' : age < matureStage ? limitations(e, i, kind, bed) : '');
+    return { kind, stage, age, root: i, stress, reason };
   }
   window.MatterBotany = Object.freeze({
     paint,
     sowAt,
+    sowSubmerged,
     react,
     step,
     describe,

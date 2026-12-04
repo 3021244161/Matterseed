@@ -69,11 +69,13 @@
   const groupTools = {
     generator: 'zap',
     wire: 'activity',
+    returnNode: 'disc',
     pump: 'droplet',
     heater: 'sun',
     grazer: 'feather',
     pollinator: 'wind',
     resident: 'navigation',
+    fish: 'droplet',
   };
   const defaultSeeds = { valley: 512, hanging: 1729, frost: 985, volcanic: 738, empty: 512 };
   const canvas = $('world'),
@@ -234,15 +236,39 @@
   }
   function draw() {
     compose(engine, session, canvas);
+    if (activeTool === 'probe' && engine.supportAnchors.length) {
+      const ctx = canvas.getContext('2d');
+      ctx.save();
+      ctx.fillStyle = '#edc5ff';
+      for (const { index } of engine.supportAnchors) {
+        if (!engine.support.validAnchor(index)) continue;
+        const x = index % engine.width,
+          y = Math.floor(index / engine.width);
+        ctx.fillRect(x - 2, y, 1, 1);
+        ctx.fillRect(x + 2, y, 1, 1);
+        ctx.fillRect(x, y - 2, 1, 1);
+        ctx.fillRect(x, y + 2, 1, 1);
+      }
+      ctx.restore();
+    }
   }
   function stepWorld() {
-    engine.step();
-    session.step();
+    session.advance();
+    const loss = session.lastLoss;
+    if (loss && loss.tick === session.tick) {
+      const species = MatterSystems.items.find((it) => it.id === loss.type)?.name || '生物';
+      toast(
+        species +
+          '因' +
+          { heat: '高温', cold: '持续低温', air: '缺氧', salt: '持续高盐' }[loss.cause] +
+          '死亡',
+      );
+    }
   }
   function worldSnapshot() {
     return {
       format: MatterSeeds.FORMAT,
-      version: 2,
+      version: 3,
       ...world,
       engine: engine.snapshot(),
       systems: session.snapshot(),
@@ -424,6 +450,7 @@
         .join('');
     const dynamic = [
       ['坐标', pos.x + ', ' + pos.y],
+      ['当前图层', window.MatterFoliage.isLeaf(s.id) ? '植被' : '地形与流体'],
       ['温度', s.temperature + ' °C'],
       ['湿度', s.moisture + '%'],
       ['光照', s.light + '%'],
@@ -431,13 +458,66 @@
       ['腐蚀进度', s.corrosion + '%'],
       ['燃烧', s.burning ? '剩余 ' + s.burning + ' 步' : '未燃烧'],
     ];
+    const site = pos.y * engine.width + pos.x;
+    if (engine.organicOrigin[site] || engine.burialAge[site]) {
+      dynamic.push(
+        ['有机母质', ['未区分', '陆源有机质', '水生有机质'][engine.organicOrigin[site]]],
+        ['有效埋藏步数', engine.burialAge[site]],
+      );
+    }
+    const circuit = window.MatterElectric.measure(engine, session.devices, pos.x, pos.y);
+    if (s.properties.conductivity || circuit.field > 0) {
+      dynamic.push(
+        ['导体表面场强', circuit.field.toFixed(2) + ' 相对单位'],
+        ['稳态电流', circuit.current.toFixed(2) + ' 相对单位'],
+        ['材料回路', circuit.short ? '端子重合' : circuit.closed ? '已接通' : '无持续回流'],
+      );
+    }
+    if (s.foliage) {
+      dynamic.push(
+        ['下层植被', elements[s.foliage.id].name],
+        ['叶片温度', s.foliage.temperature + ' °C'],
+        ['叶片湿度', s.foliage.moisture + '%'],
+        ['叶片胁迫', Math.round((s.foliage.plantStress * 100) / 255) + '%'],
+      );
+    }
     if (s.plant) {
+      dynamic.push(['品种', elements[s.plant.kind].name]);
       dynamic.push(['生长阶段', s.plant.stage], ['有效生长步', s.plant.age]);
       if (s.plant.reason) dynamic.push(['限制条件', s.plant.reason]);
+      if (s.plant.stress !== undefined)
+        dynamic.push(['植株胁迫', Math.round((100 * s.plant.stress) / 255) + '%']);
     }
+    const inhabitant = session.creatureAt(pos.x, pos.y);
+    if (inhabitant) {
+      const name = MatterSystems.items.find((it) => it.id === inhabitant.type)?.name;
+      dynamic.push(
+        ['生物', name],
+        ['健康', inhabitant.health + ' / 100'],
+        ['呼吸储备', inhabitant.breath + ' / 90'],
+        [
+          '身体状态',
+          { normal: '正常', heat: '受热', cold: '受冻', air: '缺氧', salt: '持续高盐' }[inhabitant.condition],
+        ],
+      );
+    }
+    if (inhabitant?.type === 'fish')
+      dynamic.push(['局部盐水占比', inhabitant.salinity + '%'], ['盐度胁迫', inhabitant.saltStress + '%']);
+    if (inhabitant && inhabitant.type !== 'fish') {
+      const load = session.occupants.measure(inhabitant);
+      dynamic.push(
+        ['浸入液体', Math.round(100 * load.immersed) + '%'],
+        ['实际承载重量', load.load.toFixed(1) + ' 相对单位'],
+      );
+    }
+    if (engine.support.validAnchor(s.y * engine.width + s.x)) dynamic.push(['支撑来源', '原生浮岛核心']);
     const constants = [
       ['单位格质量', p.mass + ' 相对单位'],
       ['相对密度', p.density],
+      [
+        '运动方式',
+        { gas: '气体漂移', liquid: '流动', grain: '散粒沉浮', cohesive: '成块承重与沉浮' }[p.transport],
+      ],
       ['受重力下落', p.gravity ? '是' : '否'],
       ['流动黏度', percent(p.viscosity)],
       ['热容量', p.heatCapacity],
@@ -488,7 +568,16 @@
       if (report && !result.ok) toast(result.message);
       return;
     }
-    if (tool === 'erase') session.remove(p.x, p.y);
+    if (tool === 'erase') {
+      const layer = $('erase-layer').value;
+      if (layer === 'objects') {
+        session.remove(p.x, p.y);
+        return;
+      }
+      if (layer === 'auto' && session.remove(p.x, p.y)) return;
+      if (layer === 'matter') tool = 'erase-matter';
+      if (layer === 'plants') tool = 'erase-plants';
+    }
     const result = session.paint(p.x, p.y, radius, selected, tool);
     if (report && !result.ok) toast(result.message);
   }
@@ -595,6 +684,8 @@
     requestAnimationFrame(frame);
   }
   function renderTools() {
+    $('layer-tools').hidden = activeTool !== 'erase';
+    if (engine && session) draw();
     if (activeTool !== 'probe') $('probe-readout').hidden = true;
     $('tools').innerHTML = toolDefs
       .map(
@@ -718,7 +809,9 @@
             '" class="device-item ' +
             (selectedItem === it.id ? 'active' : '') +
             '">' +
-            icon(groupTools[it.id]) +
+            (it.id === 'fish'
+              ? '<img class="device-fish" alt="" src="' + window.MatterAquatic.icon() + '">'
+              : icon(groupTools[it.id])) +
             '<span>' +
             it.name +
             '<small>' +
@@ -733,7 +826,9 @@
     $('quick-pick').value = selectedItem ? 'item-' + selectedItem : String(selected);
     $('selection').innerHTML = it
       ? '<div class="selection-tool">' +
-        icon(groupTools[it.id]) +
+        (it.id === 'fish'
+          ? '<img class="device-fish" alt="" src="' + window.MatterAquatic.icon() + '">'
+          : icon(groupTools[it.id])) +
         '</div><div><div class="selection-head"><strong>' +
         it.name +
         '</strong><span class="kind">' +
@@ -749,9 +844,7 @@
         '</small><span class="kind">' +
         m.state +
         '</span></div><p>' +
-        (window.MatterBotany.isCrop(m.id)
-          ? window.MatterBotany.sowingHint(m.id)
-          : escape(m.description)) +
+        (window.MatterBotany.isCrop(m.id) ? window.MatterBotany.sowingHint(m.id) : escape(m.description)) +
         '</p></div>';
   }
   function renderTasks() {
@@ -928,7 +1021,7 @@
   }
   function help() {
     showDialog(
-      '操作指南 · 1.1.0',
+      '操作指南 · 1.2.0',
       '<p>选择右侧的元素，在世界中按住并拖动。挖开河岸、为种子浇水，或从下方的探索实验开始。</p>' +
         [
           ['绘制或放置', '鼠标左键 / 触摸'],
@@ -1043,7 +1136,11 @@
         m.name +
         ' · 种子 ' +
         world.seed +
-        '</p><div class="rule-fields">' +
+        '</p>' +
+        (world.biome === 'hanging'
+          ? '<p>浮岛由原生核心承托。按 V 查看核心位置，挖掉核心后岛体会失去这处支撑。</p>'
+          : '') +
+        '<div class="rule-fields">' +
         ruleField(
           'gravity',
           '重力倍率',
@@ -1075,6 +1172,12 @@
           ],
           engine.rules.weather,
         ) +
+        ruleField(
+          'ambient-temperature',
+          '环境温度',
+          [-30, 5, 20, 45, 120].map((t) => [t, t + ' °C']),
+          engine.rules.ambientTemperature,
+        ) +
         '</div>' +
         '<div class="field"><span>环境事件</span><div class="actions">' +
         MatterSystems.disasters
@@ -1096,6 +1199,8 @@
         stats.powered +
         ' · 房屋 ' +
         stats.homes +
+        ' · 高温死亡 ' +
+        session.counters.heatDeaths +
         '</span></div>' +
         (world.mode === 'survival'
           ? '<div class="info-row"><span>可用物资</span><strong>' + stats.budget + '</strong></div>'
@@ -1120,6 +1225,7 @@
       gravity: Number($('gravity').value),
       growth: Number($('growth').value),
       weather: $('weather').value,
+      ambientTemperature: Number($('ambient-temperature').value),
     });
     $('apply-rules').onclick = () => {
       remember();
@@ -1390,7 +1496,7 @@
     e.target.value = '';
     if (!file) return;
     try {
-      if (file.size > 4 * 1024 * 1024) throw new Error('种子文件超过 4 MB');
+      if (file.size > 16 * 1024 * 1024) throw new Error('种子文件超过 16 MB');
       const data = JSON.parse(await file.text());
       const { sim, sys } = prepare(data);
       const thumb = document.createElement('canvas');
@@ -1400,7 +1506,7 @@
       // Persist canonical fields only. A local copy never trusts supplied thumbnails or IDs.
       const clean = {
         format: MatterSeeds.FORMAT,
-        version: 2,
+        version: 3,
         name: data.name,
         biome: data.biome,
         seed: data.seed,

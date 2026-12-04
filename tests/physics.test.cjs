@@ -62,9 +62,16 @@ test('saltwater exposure accumulates damage, and copper resists longer than iron
 });
 
 test('magnetite attracts an isolated iron particle, while a fixed beam remains anchored',()=>{
-  const e=make();e.paint(5,5,0,70);e.paint(10,5,0,33);e.paint(9,8,0,33);e.paint(9,9,0,3);
+  const e=make(),floor=e.height-1;
+  e.paint(5,floor,0,70);e.paint(10,floor,0,33);
+  for(let y=floor-1;y<=floor;y++)e.paint(8,y,0,3);
+  e.paint(8,floor-2,0,33);
   run(e,18);
-  assert.equal(e.sample(6,5),33);assert.equal(e.sample(10,5),0);assert.equal(e.sample(9,8),33);
+  assert.equal(e.sample(8,floor-2),33);
+  // The anchored sample above is in the way of a straight path; test the free
+  // grain on a second bare stretch of the same floor.
+  e.paint(17,floor,0,70);e.paint(22,floor,0,33);run(e,18);
+  assert.equal(e.sample(18,floor),33);assert.equal(e.sample(22,floor),0);
 });
 
 test('particle fields move with fluid and survive branches, invalid data and legacy migration',()=>{
@@ -72,7 +79,7 @@ test('particle fields move with fluid and survive branches, invalid data and leg
   e.temperature[i]=53;e.moisture[i]=84;e.charge[i]=27;
   e.swap(i,i+24);
   assert.equal(e.inspect(10,7).temperature,53);assert.equal(e.inspect(10,7).charge,27);
-  const snapshot=e.snapshot();assert.equal(snapshot.version,2);
+  const snapshot=e.snapshot();assert.equal(snapshot.version,3);
   const clone=make();clone.restore(snapshot);
   assert.deepEqual(clone.snapshot(),snapshot);
   const malformed={...snapshot,fields:'AAAB'};
@@ -101,9 +108,12 @@ test('a conductive pixel path powers a distant pump, an insulating break drains 
   require('../systems.js');
   const s=new window.MatterSystems.Session(e,'sandbox',42,{initialize:false});
   s.place('generator',4,11);s.place('pump',24,11);
-  for(let x=4;x<=24;x++)e.write(11*e.width+x,32);
+  for(let x=4;x<=32;x++)e.write(11*e.width+x,32);
   e.write(12*e.width+23,2);
   for(let i=0;i<32;i++){e.step();s.step();}
+  assert.equal(s.stats().powered,0);assert.equal(s.counters.pumped,0);
+  s.place('returnNode',32,11);
+  for(let i=0;i<8;i++){e.step();s.step();}
   assert.equal(s.stats().powered,1);assert.equal(s.counters.pumped,1);
   e.write(11*e.width+15,19);
   for(let i=0;i<65;i++){e.step();s.step();}

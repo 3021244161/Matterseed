@@ -1,0 +1,544 @@
+/* Cohesive solids and their load paths. Labels and liquid-surface probes are
+   disposable caches; the material grid is the sole authority after a restore. */
+(() => {
+  'use strict';
+  const LIQUID = 2,
+    GAS = 3;
+  const STONE = 1,
+    TIMBER = 2,
+    ICE = 3;
+  class Solver {
+    constructor(engine, motion, anchors = []) {
+      this.e = engine;
+      this.motion = motion;
+      const props = engine.materialProperties;
+      this.family = new Uint8Array(motion.length);
+      this.counts = new Uint32Array(motion.length);
+      for (let id = 1; id < motion.length; id++) {
+        const p = props[id];
+        if (motion[id] !== 0) continue;
+        const frozen = p.spawnTemperature < 0;
+        // Wood and foliage form a tree together. Neither an ice floe nor a
+        // wooden raft bonds sideways to the stone wall of its container.
+        this.family[id] = frozen ? ICE : p.density <= 6 || id === 5 ? TIMBER : STONE;
+      }
+      this.anchors = new Map(anchors.map((a) => [a.index, a]));
+      const n = engine.cells.length;
+      this.labels = new Int32Array(n);
+      this.queue = new Int32Array(n);
+      this.liquidLabels = new Int32Array(n);
+      this.liquidTick = new Uint32Array(n);
+      this.shiftTick = new Uint32Array(n);
+      this.shift = new Int8Array(n);
+      this.rebuild();
+    }
+    rebuild() {
+      this.dirty = true;
+      this.moving = false;
+      this.bodies = [];
+      this.liquidTick.fill(0);
+      this.shiftTick.fill(0);
+      this.shift.fill(0);
+      this.counts.fill(0);
+      for (const id of this.e.cells) if (this.motion[id] === LIQUID) this.counts[id]++;
+      this.refreshDensity();
+    }
+    refreshDensity() {
+      let max = 0;
+      for (let id = 1; id < this.counts.length; id++)
+        if (this.counts[id]) max = Math.max(max, this.e.materialProperties[id].density);
+      if (max !== this.maxLiquidDensity) this.dirty = true;
+      this.maxLiquidDensity = max;
+    }
+    changed(i, old, id) {
+      if (this.family[old] || this.family[id]) this.dirty = true;
+      if (old === id) return;
+      const wasLiquid = this.motion[old] === LIQUID,
+        nowLiquid = this.motion[id] === LIQUID;
+      if (wasLiquid) this.counts[old]--;
+      if (nowLiquid) this.counts[id]++;
+      if ((wasLiquid && !this.counts[old]) || (nowLiquid && this.counts[id] === 1)) this.refreshDensity();
+    }
+    exchanged(from, to, oldFrom, oldTo) {
+      if (!this.moving && (this.family[oldFrom] || this.family[oldTo])) this.dirty = true;
+    }
+    materialAt(i) {
+      const e = this.e,
+        id = e.cells[i];
+      if (id && e.foliage?.layers.size) {
+        const leaf = e.foliage.at(i);
+        if (leaf && this.family[leaf.id]) return leaf.id;
+      }
+      return id;
+    }
+    validAnchor(i) {
+      const a = this.anchors.get(i),
+        e = this.e;
+      const cover = a && e.foliage?.at(i);
+      if (cover && a.id === cover.id) return !cover.created && cover.color === a.color;
+      return !!a && !e.created[i] && e.cells[i] === a.id && e.colors[i] === a.color;
+    }
+    neighbors(i, family, visit) {
+      const e = this.e,
+        w = e.width,
+        x = i % w,
+        top = i - w,
+        below = i + w;
+      if (x > 0) visit(i - 1);
+      if (x < w - 1) visit(i + 1);
+      if (top >= 0) visit(top);
+      if (below < e.cells.length) visit(below);
+      if (family !== TIMBER) return;
+      // Diagonal twigs in pixel trees carry their canopy back to the trunk.
+      if (top >= 0) {
+        if (x > 0) visit(top - 1);
+        if (x < w - 1) visit(top + 1);
+      }
+      if (below < e.cells.length) {
+        if (x > 0) visit(below - 1);
+        if (x < w - 1) visit(below + 1);
+      }
+    }
+    components() {
+      const e = this.e,
+        cells = e.cells,
+        w = e.width,
+        n = cells.length,
+        labels = this.labels,
+        queue = this.queue;
+      this.dirty = false;
+      this.bodies = [];
+      this.byLabel = new Map();
+      labels.fill(0);
+      let number = 0;
+      for (let start = 0; start < n; start++) {
+        const f = this.family[this.materialAt(start)];
+        if (!f || labels[start]) continue;
+        const label = ++number;
+        let tail = 1,
+          mass = 0,
+          onFloor = false,
+          anchor = false;
+        queue[0] = start;
+        labels[start] = label;
+        const include = (j) => {
+          if (!labels[j] && this.family[this.materialAt(j)] === f) {
+            labels[j] = label;
+            queue[tail++] = j;
+          }
+        };
+        for (let head = 0; head < tail; head++) {
+          const i = queue[head];
+          mass += e.materialProperties[this.materialAt(i)].density;
+          onFloor = onFloor || i >= n - w;
+          if (this.anchors.size && !anchor) anchor = this.validAnchor(i);
+          this.neighbors(i, f, include);
+        }
+        if (anchor || (onFloor && mass >= tail * this.maxLiquidDensity)) continue;
+        const members = Array.from(queue.subarray(0, tail)).sort((a, b) => a - b);
+        const top = [],
+          bottom = [],
+          edge = [];
+        for (const i of members) {
+          const x = i % w,
+            up = labels[i - w] !== label,
+            down = labels[i + w] !== label;
+          if (up) top.push(i);
+          if (down) bottom.push(i);
+          if (up || down || !x || x === w - 1 || labels[i - 1] !== label || labels[i + 1] !== label)
+            edge.push(i);
+        }
+        const body = { label, f, mass, members, top, bottom, edge, rho: mass / members.length };
+        this.bodies.push(body);
+        this.byLabel.set(label, body);
+      }
+    }
+    liquid(i) {
+      const e = this.e,
+        seen = this.liquidTick,
+        w = e.width,
+        n = e.cells.length;
+      if (seen[i] === e.tick) return this.lakes[this.liquidLabels[i]];
+      const id = e.cells[i],
+        index = this.lakes.length,
+        q = this.queue;
+      let tail = 1,
+        minX = w,
+        maxX = 0,
+        highest = e.height,
+        most = 0,
+        surface = e.height;
+      const levels = new Uint32Array(e.height);
+      const include = (j) => {
+        if (j < 0 || j >= n || e.cells[j] !== id || seen[j] === e.tick) return;
+        seen[j] = e.tick;
+        this.liquidLabels[j] = index;
+        q[tail++] = j;
+      };
+      q[0] = i;
+      seen[i] = e.tick;
+      this.liquidLabels[i] = index;
+      for (let head = 0; head < tail; head++) {
+        const at = q[head],
+          x = at % w,
+          y = Math.floor(at / w),
+          top = at - w;
+        minX = Math.min(minX, x);
+        maxX = Math.max(maxX, x);
+        highest = Math.min(highest, y);
+        if (
+          top < 0 ||
+          !e.cells[top] ||
+          this.motion[e.cells[top]] === GAS ||
+          (this.motion[e.cells[top]] === LIQUID && e.cells[top] !== id)
+        ) {
+          const score = ++levels[y];
+          if (score > most || (score === most && y < surface)) {
+            most = score;
+            surface = y;
+          }
+        }
+        if (x > 0) include(at - 1);
+        if (x < w - 1) include(at + 1);
+        include(top);
+        include(at + w);
+      }
+      const lake = {
+        y: most ? surface : highest,
+        minX,
+        maxX,
+        volume: tail,
+        rho: e.materialProperties[id].density,
+      };
+      this.lakes.push(lake);
+      return lake;
+    }
+    liquidUnderGrains(j, body) {
+      const e = this.e,
+        id = e.cells[j],
+        w = e.width,
+        grain = e.materialProperties[id].density,
+        effectiveDensity = (body.mass + (body.load || 0)) / body.members.length;
+      if (this.motion[id] !== 1 || grain >= effectiveDensity) return -1;
+      // A thin mat supported by liquid transmits its limited buoyancy; sand on
+      // a bed remains a genuine bearing surface. Do not exchange with dry soil.
+      for (let next = j + w, depth = 0; next < e.cells.length && depth < 8; next += w, depth++) {
+        const type = e.cells[next],
+          phase = this.motion[type],
+          rho = e.materialProperties[type].density;
+        if (phase === LIQUID) return rho > grain && effectiveDensity > rho ? next : -1;
+        if (phase !== 1 || rho > grain) break;
+      }
+      return -1;
+    }
+    yieldGrains(j, body) {
+      const e = this.e,
+        w = e.width,
+        liquid = this.liquidUnderGrains(j, body);
+      if (liquid < 0) return;
+      const last = liquid - w,
+        x = last % w;
+      let target = liquid;
+      // Grain displacement is local even beneath a tall slab: slide out at
+      // its edge or push down one row. A particle never teleports up through
+      // the entire thickness of the falling rock.
+      const side = (x + e.tick) % 2 ? 1 : -1;
+      for (const dx of [side, -side]) {
+        if (x + dx < 0 || x + dx >= w) continue;
+        if (e.cells[last + dx] === e.cells[liquid] && !this.owns(body, this.labels[last + dx - w])) {
+          target = last + dx;
+          break;
+        }
+        if (e.cells[liquid + dx] === e.cells[liquid]) {
+          target = liquid + dx;
+          break;
+        }
+      }
+      e.swap(last, target);
+      for (let i = last - w; i >= j; i -= w) e.swap(i, i + w);
+    }
+    owns(body, label) {
+      return body.parts ? body.ids.has(label) : body.label === label;
+    }
+    shiftAt(originalIndex) {
+      return this.shiftTick[originalIndex] === this.e.tick ? this.shift[originalIndex] : 0;
+    }
+    loadedBodies() {
+      const e = this.e,
+        w = e.width,
+        n = e.cells.length,
+        parts = this.bodies;
+      for (const body of parts) {
+        body.load = 0;
+        body.moved = 0;
+        body.buoyHere = undefined;
+      }
+      for (const foot of e.externalLoads || []) {
+        if (
+          !Number.isInteger(foot.x) ||
+          !Number.isInteger(foot.y) ||
+          !Number.isFinite(foot.mass) ||
+          foot.mass <= 0 ||
+          foot.x < 0 ||
+          foot.x >= w ||
+          foot.y < 0 ||
+          foot.y >= e.height
+        )
+          continue;
+        let i = foot.y * w + foot.x;
+        // Grains resting directly on a deck can transmit a foot load.
+        while (i < n && this.motion[e.cells[i]] === 1) i += w;
+        const bearing = this.byLabel.get(this.labels[i]);
+        if (bearing) bearing.load += foot.mass;
+      }
+      const edges = [],
+        fixed = new Set();
+      for (const upper of parts) {
+        const contacts = new Set();
+        for (const i of upper.bottom) {
+          const j = i + w;
+          if (j >= n) {
+            fixed.add(upper);
+            break;
+          }
+          const lower = this.byLabel.get(this.labels[j]);
+          if (lower && lower !== upper) contacts.add(lower);
+          else if (
+            (this.labels[j] && !lower) ||
+            (this.motion[e.cells[j]] === 1 && this.liquidUnderGrains(j, upper) < 0)
+          ) {
+            fixed.add(upper);
+            break;
+          }
+        }
+        if (!fixed.has(upper)) for (const lower of contacts) edges.push([upper, lower]);
+      }
+      if (!edges.length) return parts;
+      // Point contacts share one displacement while the overlying body presses
+      // down. Reconstructing these sets each tick lets objects lift off again.
+      // Each solid and each external foot load is added exactly once, even when
+      // a beam spans two rafts or multiple stacked objects form a load path.
+      const parent = new Map(),
+        groups = new Map();
+      const root = (part) => {
+        let r = part;
+        while (parent.has(r)) r = parent.get(r);
+        if (r !== part) parent.set(part, r);
+        return r;
+      };
+      const group = (r) => {
+        if (!groups.has(r))
+          groups.set(r, {
+            parts: [r],
+            mass: r.mass,
+            load: r.load,
+            area: r.members.length,
+            grounded: fixed.has(r),
+          });
+        return groups.get(r);
+      };
+      const pressing = (g) => {
+        if (g.mass + g.load > this.maxLiquidDensity * g.area) return true;
+        let displaced = 0;
+        for (const part of g.parts) {
+          if (part.buoyHere === undefined) part.buoyHere = this.buoyancy(part)[1];
+          displaced += part.buoyHere;
+        }
+        return g.mass + g.load > displaced + 0.001;
+      };
+      let joined;
+      do {
+        joined = false;
+        for (const [a, b] of edges) {
+          const above = root(a),
+            below = root(b);
+          if (above === below) continue;
+          const top = group(above),
+            base = group(below);
+          // An actual pier already carries this span. A second floating object
+          // touching its underside is free to descend away from the span.
+          if (top.grounded || !pressing(top)) continue;
+          parent.set(above, below);
+          for (const p of top.parts) base.parts.push(p);
+          base.mass += top.mass;
+          base.load += top.load;
+          base.area += top.area;
+          groups.delete(above);
+          joined = true;
+        }
+      } while (joined);
+      const result = [];
+      for (const piece of parts) {
+        if (root(piece) !== piece) continue;
+        const g = groups.get(piece);
+        if (!g || g.parts.length === 1) {
+          result.push(piece);
+          continue;
+        }
+        const ids = new Set(g.parts.map((p) => p.label));
+        const members = g.parts.flatMap((p) => p.members).sort((a, b) => a - b);
+        result.push({
+          parts: g.parts,
+          ids,
+          members,
+          mass: g.mass,
+          load: g.load,
+          rho: (g.mass + g.load) / members.length,
+          edge: g.parts.flatMap((p) => p.edge),
+          top: g.parts.flatMap((p) => p.top).filter((i) => !ids.has(this.labels[i - w])),
+          bottom: g.parts.flatMap((p) => p.bottom).filter((i) => !ids.has(this.labels[i + w])),
+        });
+      }
+      return result;
+    }
+    buoyancy(body) {
+      const e = this.e,
+        w = e.width,
+        n = e.cells.length,
+        levels = new Set();
+      const contact = (j) => {
+        if (j >= 0 && j < n && this.motion[e.cells[j]] === LIQUID) levels.add(this.liquid(j));
+      };
+      for (const i of body.edge) {
+        const x = i % w,
+          below = i + w,
+          above = i - w;
+        if (x > 0) contact(i - 1);
+        if (x < w - 1) contact(i + 1);
+        // A disconnected puddle sitting on the upper deck cannot supply lift.
+        // Submerged hulls still reach the surrounding liquid on their sides
+        // and underside, including when fully covered.
+        contact(below);
+      }
+      if (!levels.size) return [0, 0, 0];
+      const layers = [...levels].sort((a, b) => b.y - a.y || b.rho - a.rho);
+      const weights = [0, 0, 0];
+      for (let offset = -1; offset <= 1; offset++) {
+        const volumes = new Array(layers.length).fill(0);
+        for (const i of body.members) {
+          const x = i % w,
+            y = Math.floor(i / w) + offset;
+          for (let j = 0; j < layers.length; j++) {
+            const lake = layers[j];
+            if (y >= lake.y && x >= lake.minX && x <= lake.maxX) {
+              volumes[j]++;
+              break;
+            }
+          }
+        }
+        for (let j = 0; j < layers.length; j++)
+          weights[offset + 1] += layers[j].rho * Math.min(layers[j].volume, volumes[j]);
+      }
+      return weights;
+    }
+    inspect(body) {
+      const e = this.e,
+        labels = this.labels,
+        w = e.width,
+        n = e.cells.length;
+      let down = true,
+        up = true;
+      const blocks = (j, downward) => {
+        if (j < 0 || j >= n) return true;
+        if (this.owns(body, labels[j]) || !e.cells[j]) return false;
+        const state = this.motion[this.materialAt(j)];
+        return (
+          state !== LIQUID &&
+          state !== GAS &&
+          !(downward && state === 1 && this.liquidUnderGrains(j, body) >= 0)
+        );
+      };
+      for (const i of body.bottom)
+        if (blocks(i + w, true)) {
+          down = false;
+          break;
+        }
+      // A body denser than every liquid in this world cannot rise. Its
+      // footprint alone suffices to decide whether it must drop a cell.
+      if ((body.mass + body.load) / body.members.length > this.maxLiquidDensity + 0.001) return down ? 1 : 0;
+      for (const i of body.top)
+        if (blocks(i - w, false)) {
+          up = false;
+          break;
+        }
+      if (!down && !up) return 0;
+      const weights = this.buoyancy(body);
+      const [, here, lower] = weights;
+      // Choose the shallower of the two discrete straddling waterlines.
+      // An entirely submerged body still rises when both positions displace
+      // equal volume. A denser block always continues to the bed.
+      if (here > body.mass + body.load + 0.001 && up) return -1;
+      if (down && here < body.mass + body.load - 0.001 && lower <= body.mass + body.load + 0.001) return 1;
+      return 0;
+    }
+    translate(body, dir) {
+      const e = this.e,
+        members = body.members,
+        w = e.width,
+        delta = dir * w;
+      if (dir > 0)
+        for (const i of body.bottom) {
+          const j = i + w;
+          if (this.motion[e.cells[j]] === 1) this.yieldGrains(j, body);
+        }
+      for (const i of members) this.labels[i] = 0;
+      this.moving = true;
+      try {
+        // Moving the leading face first sends the displaced particle to the
+        // trailing face of its vertical run. e.swap transports every field.
+        const move = (i) => {
+          if (!e.foliage?.moveLeaf(i, i + delta)) e.swap(i, i + delta);
+        };
+        if (dir > 0) {
+          for (let k = members.length - 1; k >= 0; k--) move(members[k]);
+        } else {
+          for (let k = 0; k < members.length; k++) move(members[k]);
+        }
+      } finally {
+        this.moving = false;
+      }
+      const pieces = body.parts || [body];
+      for (const part of pieces) {
+        for (let k = 0; k < part.members.length; k++) {
+          const original = part.members[k] - part.moved * w;
+          this.shiftTick[original] = e.tick;
+          this.shift[original] = part.moved + dir;
+          part.members[k] += delta;
+          this.labels[part.members[k]] = part.label;
+        }
+        part.moved += dir;
+        for (const face of [part.bottom, part.top, part.edge])
+          for (let k = 0; k < face.length; k++) face[k] += delta;
+      }
+      if (body.parts) {
+        for (const array of [body.members, body.bottom, body.top, body.edge])
+          for (let k = 0; k < array.length; k++) array[k] += delta;
+      }
+      for (const part of pieces) {
+        const join = (j) => {
+          if (this.labels[j] !== part.label && this.family[this.materialAt(j)] === part.f) this.dirty = true;
+        };
+        for (const i of part.edge) this.neighbors(i, part.f, join);
+      }
+    }
+    step() {
+      const e = this.e,
+        g = e.rules.gravity;
+      if (!g || (g === 0.5 && e.tick % 2)) return;
+      if (this.dirty) this.components();
+      if (!this.bodies.length) return;
+      this.lakes = [];
+      // In a stack the lower body gets the first opportunity to vacate its spot.
+      // Ordering by the grid itself keeps a restored branch deterministic.
+      const moving = this.loadedBodies();
+      moving.sort((a, b) => b.members.at(-1) - a.members.at(-1));
+      for (const body of moving) {
+        const dir = this.inspect(body);
+        if (!dir) continue;
+        this.translate(body, dir);
+        if (g === 2 && !this.dirty && this.inspect(body) === dir) this.translate(body, dir);
+      }
+    }
+  }
+  window.MatterSupport = { Solver };
+})();

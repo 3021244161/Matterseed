@@ -1,6 +1,7 @@
 /* The small worlds above the matter grid: circuits, wildlife and settlements. */
 (() => {
   'use strict';
+  if(typeof module!=='undefined' && module.exports){require('./occupants.js');require('./aquatic.js');require('./electricity.js');}
   const list = rows => rows.map(([id,name,description]) => ({id,name,description}));
   const modes = list([
     ['sandbox','自由沙盒','自由绘制材料、搭建装置和观察野生动物。'],
@@ -12,6 +13,7 @@
   ]);
   const items = [
     ['generator','风力发电机','工程',32,'为 12 格内的节点或设备供电，也能给接触的铜、铁等导体充电。'],
+    ['returnNode','回流端','工程',3,'把接触的导体接到参考电势，与发电机组成材料回路。用观察工具读取稳态电流和局部场强。'],
     ['wire','输电节点','工程',3,'在相距 12 格以内的节点间延长电路。'],
     ['pump','调水泵','工程',18,'通电后从左侧与下方 7 格内取水，将原液送到右侧出水口。'],
     ['heater','电热炉','工程',18,'通电后加热周围 5 格内的材料。'],
@@ -19,6 +21,7 @@
     ['pollinator','斑纹蝶','生态',12,'飞向附近的花冠，以花蜜为食，传播花粉和种子。'],
     ['resident','拓荒居民','文明',30,'寻找食物与木料，建造住房后繁衍。']
   ].map(([id,name,group,cost,description])=>({id,name,group,cost,description}));
+  items.push(window.MatterAquatic.item);
   const disasters = list([
     ['flood','洪水','在高空降下多轮密集雨带，水流将随真实地形汇集。'],
     ['cold','寒潮','使暴露水域逐步结冰，并在天空洒落冰雪。'],
@@ -41,15 +44,17 @@
     ['civ-grow','civilization','聚落延续','让聚落中诞生一名新居民。','residentBirths',1]
   ].map(([id,mode,name,description,metric,target])=>({id,mode,name,description,metric,target}));
   const inventory=new Map(items.map(i=>[i.id,i]));
-  const species=new Set(['grazer','pollinator','resident']);
-  const deviceTypes=new Set(['wire','pump','generator','heater']);
-  const flags=['pumped','heated','fed','pollinated','births','harvested','homesBuilt','residentBirths','deaths'];
+  const species=new Set(['grazer','pollinator','resident','fish']);
+  const deviceTypes=new Set(['wire','pump','generator','heater','returnNode']);
+  const causes=['heat','cold','air','salt'];
+  const ecologyCounters=causes.map(cause=>cause+'Deaths');
+  const flags=['pumped','heated','fed','pollinated','births','harvested','homesBuilt','residentBirths','deaths',...ecologyCounters];
+  const healthy=()=>({health:100,breath:90,chill:0,condition:'normal',hurtTicks:0});
   const foods=new Set([7,8,18,38,39]);
   const nectar=new Set([38]);
   const water=new Set([2,35,36]);
   const ground=new Set([1,3,4,8,10,15,17,18,22,23,25,27,28,37,41,50,51,52]);
   const wood=new Set([5,40]);
-  const hazard=new Set([6,9,21,34]);
   const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
   const safeInt=(x,a=0,b=0xffffffff)=>Number.isSafeInteger(x)&&x>=a&&x<=b;
   const copy = object => JSON.parse(JSON.stringify(object));
@@ -63,8 +68,11 @@
       this.mode=mode; this.seed=seed; this.randomState=(seed^0x316fb32d)>>>0;
       this.tick=0; this.nextId=1; this.budget=mode==='survival'?480:null;
       this.agents=[]; this.devices=[]; this.homes=[]; this.links=[]; this.nectarSites=new Map(); this.stock=0;
+      this.materialPower=new Set();
       this.counters=Object.fromEntries(flags.map(k=>[k,0]));
       this.seen=new Set(); this.completed=new Set(); this.event=null;
+      this.occupants=new window.MatterOccupants.Occupants(this,(o,tick)=>species.has(o.type)?animalPose(o,tick):silhouette(sprites[o.type||'home'],1,false));
+      engine.collectLoads=()=>this.occupants.prepare();
       if(initialize)this.seedSettlement();
     }
     random() {
@@ -102,8 +110,25 @@
       this.spawn('grazer',nx,this.stand(nx,y));
       this.spawn('pollinator',u,Math.max(0,v-5));
       if(this.mode==='genesis'||this.mode==='civilization'){
-        for(let k=-5;k<=5;k+=2){const gx=clamp(u+k,0,this.width-1),gy=this.stand(gx,v);if(this.free(gx,gy))this.write(gx,gy,k%3===0?8:38);}
-        this.spawn('pollinator',clamp(u+3,0,this.width-1),Math.max(0,v-4));
+        let blossoms=0,lastPlant=null;
+        // Seed a small, sunlit bank meadow with a hydrated bed for each flower.
+        for(let spread=0;spread<=20&&blossoms<7;spread+=2){
+          for(const gx of spread?[u+spread,u-spread]:[u]){
+            if(gx<0 || gx>=this.width || blossoms>=7)continue;
+            for(let gy=Math.max(2,v-14);gy<Math.min(this.height-3,v+20);gy++){
+              if(!this.free(gx,gy)||!this.free(gx,gy-1))continue;
+              const i=gy*this.width+gx,soil=this.read(gx,gy+1);
+              if(![3,4,8,18,22,37].includes(soil)||this.engine.light[i]<30)continue;
+              if(![1,3,4,8,18,22,37].includes(this.read(gx,gy+2)))continue;
+              this.write(gx,gy+1,37);
+              this.engine.moisture[i+this.width]=74;
+              this.write(gx,gy,38);
+              lastPlant=[gx,gy];blossoms++;break;
+            }
+          }
+        }
+        const [px,py]=lastPlant||[u,v];
+        this.spawn('pollinator',px,Math.max(0,py-3));
       }
       if(this.mode==='civilization'){
         for(let k=0;k<3;k++)this.spawn('resident',clamp(x+k*2,0,this.width-1),y);
@@ -123,6 +148,8 @@
       }
       const a={id:this.nextId++,type,x,y,genes,age:0,energy:parents?65:70+Math.floor(this.random()*12),
         cooldown:parents?90:12+Math.floor(this.random()*18),heading:this.random()<.5?-1:1,generation:parents?1+Math.max(parents[0].generation,parents[1].generation):0};
+      Object.assign(a,healthy());
+      if(type==='fish')Object.assign(a,window.MatterAquatic.spawn());
       this.agents.push(a); return a;
     }
     canPaint(id,tool='brush'){return this.budget===null||tool!=='brush'||id===0||this.budget>0;}
@@ -131,6 +158,7 @@
       if(!this.canPaint(id,tool))return fail('物资已用尽，观察新反应可获得补给');
       const paid=this.budget!==null&&tool==='brush'&&id!==0;
       const changed=this.engine.paint(x,y,radius,id,tool,paid?this.budget:Infinity)||0;
+      if(!changed && this.engine.paintBlocked)return fail(this.engine.paintBlocked);
       if(paid)this.charge(changed);
       return ok('',changed);
     }
@@ -141,7 +169,7 @@
       if(this.budget!==null&&this.budget<item.cost)return fail('物资不足，观察新反应可获得补给');
       if(species.has(type)){
         if(this.agents.length>=maxAgents)return fail('世界生物数量已达上限');
-        if(!this.free(x,y))return fail('请将生物放在有空气的位置');
+        if(type==='fish'?!window.MatterAquatic.canPlace(this.engine,x,y):!this.free(x,y))return fail(type==='fish'?'请将鱼放在水中或池面上方':'请将生物放在有空气的位置');
         this.spawn(type,x,y);
       }else{
         if(this.devices.length>=maxDevices)return fail('装置数量已达上限');
@@ -152,6 +180,8 @@
       this.charge(item.cost);return ok('已放置'+item.name);
     }
     remove(x,y){
+      const body=this.creatureAt(x,y);
+      if(body){this.agents.splice(this.agents.indexOf(body),1);return true;}
       const all=[...this.devices,...this.agents,...this.homes].map(o=>[o,(x-o.x)**2+(y-o.y)**2]).filter(([,d])=>d<=16).sort((a,b)=>a[1]-b[1]);
       if(!all.length)return false;
       const obj=all[0][0];
@@ -172,6 +202,7 @@
         if(d.powered||Math.hypot(queue[i].x-d.x,queue[i].y-d.y)>networkRange)continue;
         d.powered=true;if(d.type==='wire')queue.push(d);
       }
+      this.refreshMaterialPower();
     }
     nearest(x,y,range,accept) {
       let best=null,closest=range*range+1;
@@ -185,17 +216,20 @@
       return best;
     }
     hasPower(device){
-      if(device.powered)return true;
-      if(device.type!=='heater' && device.type!=='pump')return false;
-      const i=device.y*this.width+device.x, engine=this.engine;
-      if(engine.charge[i]>=36)return true;
-      for(let d=0;d<4;d++){
-        const n=engine.neighbor(i,d);
-        if(n>=0 && engine.charge[n]>=36)return true;
+      return device.powered||this.materialPower.has(device.id);
+    }
+    refreshMaterialPower(){
+      this.materialPower.clear();
+      if(!this.devices.some(d=>d.type==='returnNode')||!this.devices.some(d=>d.type==='generator'))return;
+      const cache=new Map();
+      for(const d of this.devices){
+        if(d.powered||(d.type!=='pump'&&d.type!=='heater'))continue;
+        const reading=window.MatterElectric.measure(this.engine,this.devices,d.x,d.y,cache);
+        if(reading.closed && reading.current>.01 && reading.potential>.1)this.materialPower.add(d.id);
       }
-      return false;
     }
     powerDevices(){
+      this.refreshMaterialPower();
       for(const d of this.devices){
         if(!this.hasPower(d))continue;
         if(d.type==='generator' || d.type==='wire'){
@@ -218,13 +252,24 @@
             }
         }
       }
+      for(const terminal of this.devices){
+        if(terminal.type!=='returnNode')continue;
+        const e=this.engine,k=terminal.y*this.width+terminal.x;
+        const contacts=e.materialProperties[e.cells[k]].conductivity?[k]:[0,1,2,3].map(d=>e.neighbor(k,d));
+        for(const i of contacts)if(i>=0 && e.materialProperties[e.cells[i]].conductivity)e.charge[i]=0;
+      }
     }
     moveLand(a,dx) {
-      if(a.y<this.height-1&&this.free(a.x,a.y+1)){a.y++;return;}
+
       let x=a.x+dx;
       if(!dx||x<0||x>=this.width){a.heading*=-1;return;}
-      for(let rise=0;rise<=2;rise++)if(this.free(x,a.y-rise)){
-        a.x=x;a.y-=rise;a.heading=dx;return;
+      for(let rise=0;rise<=2;rise++){
+        const y=a.y-rise;
+        if(!this.inside(x,y))continue;
+        const phase=this.engine.materialProperties[this.read(x,y)].transport;
+        if(phase!=='gas'&&phase!=='liquid')continue;
+        if(rise && this.engine.materialProperties[this.read(x,y+1)].transport!=='cohesive')continue;
+        a.x=x;a.y=y;a.heading=dx;return;
       }
       a.heading*=-1;
     }
@@ -237,7 +282,10 @@
     }
     food(a){
       const diet=a.type==='pollinator'?nectar:foods;
-      return this.nearest(a.x,a.y,a.genes.sight,(id,x,y)=>diet.has(id)&&(a.type==='pollinator'?!this.nectarSites.has(x+y*this.width):y>=a.y-5&&y<=a.y+2));
+      return this.nearest(a.x,a.y,a.genes.sight,(id,x,y)=>{
+        const i=x+y*this.width;
+        return diet.has(this.engine.foliage.plantAt(i)||id)&&(a.type==='pollinator'?!this.nectarSites.has(i):y>=a.y-5&&y<=a.y+2);
+      });
     }
     feed(a,pos) {
       const [x,y]=pos;
@@ -245,7 +293,7 @@
         const bed=this.nearest(x,y,5,(id,px,py)=>ground.has(id)&&this.free(px,py-1));
         this.nectarSites.set(x+y*this.width,this.tick+96);
         if(this.engine.rules.growth>0&&bed&&this.write(bed[0],bed[1]-1,7))this.counters.pollinated++;
-      }else this.write(x,y,0);
+      }else if(!this.engine.foliage.consume(x+y*this.width))this.write(x,y,0);
       a.energy=Math.min(140,a.energy+23);this.counters.fed++;
     }
     build(a){
@@ -260,8 +308,9 @@
       if(a.cooldown>0)a.cooldown=Math.max(0,a.cooldown-growth);
       a.age++;
       a.energy-=a.age%3===0?1:0;
-      if(hazard.has(this.read(a.x,a.y))||hazard.has(this.read(a.x,a.y+1)))a.energy-=15;
       if(a.energy<=0||a.age>1500+a.genes.agility*130){this.retire(a);return;}
+
+      if(a.condition!=='normal' && this.seekRefuge(a))return;
       const builder=a.type==='resident';
       let target=null, intent='';
       if(a.energy<(builder?90:114)){target=this.food(a);intent='eat';}
@@ -287,18 +336,22 @@
         if(!target && this.random()<.10)a.heading*=-1;
         this.moveLand(a,target?Math.sign(target[0]-a.x):a.heading);
       }
-      if(!growth||a.cooldown||a.energy<90||this.agents.length>=maxAgents)return;
+      if(!growth||a.cooldown||a.energy<90||a.health<65||a.breath<80||a.condition!=='normal'||this.agents.length>=maxAgents)return;
       if(builder&&(!this.homes.length||this.agents.filter(o=>o.type==='resident').length>=this.homes.length*4))return;
       const mate=this.agents.find(o=>o!==a&&o.type===a.type&&!o.cooldown&&o.energy>=80&&Math.hypot(o.x-a.x,o.y-a.y)<=a.genes.sight);
       if(!mate)return;
       this.spawn(a.type,a.x,a.y,[a,mate]);a.energy-=25;mate.energy-=20;
       a.cooldown=mate.cooldown=80;this.counters.births++;if(builder)this.counters.residentBirths++;
     }
-    retire(a){
+    retire(a,cause){
       const idx=this.agents.indexOf(a);if(idx<0)return;
       this.agents.splice(idx,1);this.counters.deaths++;
+      if(cause){
+        this.counters[cause+'Deaths']++;
+        this.lastLoss={id:a.id,type:a.type,cause,tick:this.tick};
+      }
       const pos=this.nearest(a.x,a.y,3,id=>id===0);
-      if(pos)this.write(...pos,41);
+      if(pos)this.write(...pos,cause==='heat'?16:41);
     }
     runDisaster(id){
       const d=disasters.find(item=>item.id===id);
@@ -329,8 +382,86 @@
       if(typeof id!=='string'||!window.MatterSim.recipes.some(r=>r.id===id)||this.seen.has(id))return false;
       this.seen.add(id);if(this.budget!==null)this.budget+=16;this.settle();return true;
     }
-    step(){
+    creatureAt(x,y){
+      for(let i=this.agents.length-1;i>=0;i--){
+        const a=this.agents[i], pixels=animalPose(a,this.tick);
+        if(pixels.some(([dx,dy])=>a.x+dx===x && a.y+dy===y))return a;
+      }
+      return null;
+    }
+    environment(a,tick){
+      const e=this.engine,pixels=animalPose(a,tick);
+      let peak=0,sum=0,cold=0,eyes=0,blocked=0;
+      for(const [dx,dy,key] of pixels){
+        const x=a.x+dx,y=a.y+dy;
+        if(!this.inside(x,y))continue;
+        const i=y*this.width+x,id=e.cells[i],kind=e.materialProperties[id].transport;
+        const t=e.temperature[i];
+        // Contact with liquid or hot solid transfers more heat than the same air temperature.
+        const heat=Math.max(0,t-55)*(kind==='gas'?.30:1);
+        peak=Math.max(peak,heat);sum+=heat;
+        cold+=Math.max(0,2-t)*(kind==='gas'?.55:1);
+        if(key==='e'){
+          eyes++;
+          if(kind==='liquid' || id===20 || id===12 || kind==='cohesive'&&!e.materialProperties[id].porosity)blocked++;
+        }
+        // The pixel underneath a visible sole can heat an animal standing on it.
+        if(dy===0 && y+1<this.height){
+          const j=i+this.width;
+          if(e.cells[j]){
+            const sole=Math.max(0,e.temperature[j]-65)*.50;
+            peak=Math.max(peak,sole);sum+=sole;
+            cold+=Math.max(0,-e.temperature[j])*.45;
+          }
+        }
+      }
+      return {heat:Math.floor(peak*.013+sum/pixels.length*.080),cold:cold/pixels.length,submerged:eyes>0&&blocked===eyes};
+    }
+    seekRefuge(a){
+      const measure=sample=>a.condition==='air' ? Number(sample.submerged) :
+        a.condition==='cold' ? sample.cold : sample.heat;
+      let best=measure(this.environment(a,this.tick)),target=null;
+      const swim=this.engine.materialProperties[this.read(a.x,a.y)].transport==='liquid';
+      const directions=[[a.heading,0],[-a.heading,0]];
+      if(a.type==='pollinator'&&!swim)directions.unshift([0,-1]);
+      for(const [dx,dy] of directions){
+        const x=a.x+dx,y=a.y+dy;
+        if(!this.inside(x,y))continue;
+        const phase=this.engine.materialProperties[this.read(x,y)].transport;
+        if(phase!=='liquid'&&phase!=='gas')continue;
+        const level=measure(this.environment({...a,x,y},this.tick));
+        if(level<best){target=[x,y,dx];best=level;}
+      }
+      if(!target)return false;
+      a.x=target[0];a.y=target[1];if(target[2])a.heading=target[2];return true;
+    }
+    advance(){
+      // A pour can cross the entire silhouette between two displayed frames.
+      // Sample both ends of the physics step and charge the larger exposure once.
+      const before=this.agents.map(a=>this.environment(a,this.tick));
+      this.engine.step();
+      this.step(before);
+    }
+    survive(a,before,priorTick){
+      const now=this.environment(a,priorTick);
+      const heat=Math.max(now.heat,before?.heat||0);
+      const cold=Math.max(now.cold,before?.cold||0);
+      const submerged=now.submerged && (before?.submerged??true);
+      const coldLoad=cold>(a.type==='pollinator'?2:5);
+      a.chill=clamp(a.chill+(coldLoad?Math.min(7,Math.ceil(cold/10)):-3),0,90);
+      a.breath=clamp(a.breath+(submerged?-1:4),0,90);
+      a.condition=heat?'heat':submerged&&a.breath<80?'air':a.chill>=45?'cold':'normal';
+      const damage=heat + (a.breath===0?3:0) + (a.chill>=60?2:0);
+      a.hurtTicks=damage?8:Math.max(0,a.hurtTicks-1);
+      a.health-=damage;
+      if(a.health<=0){this.retire(a,heat?'heat':!a.breath?'air':'cold');return false;}
+      if(!damage && a.chill===0 && a.breath===90 && a.energy>=65 && this.tick%45===0)a.health=Math.min(100,a.health+1);
+      return true;
+    }
+    step(before){
       this.tick++;
+      before??=this.agents.map(a=>this.environment(a,this.tick-1));
+      this.occupants.settle();
       for(const [site,ripe] of this.nectarSites){
         // Keep a serializable absolute deadline while applying the live growth rate.
         const next=ripe+1-this.engine.rules.growth;
@@ -339,7 +470,15 @@
       }
       if(this.tick%4===0)this.powerDevices();
       if(this.event&&this.tick%5===0)this.weatherPulse();
-      for(const a of this.agents.slice())if((this.tick+a.id)%(9-a.genes.agility)===0)this.moveAgent(a);
+      const living=this.agents.slice();
+      for(let i=0;i<living.length;i++){
+        const a=living[i];
+        if(a.type==='fish'){
+          const heat=Math.max(before[i]?.heat||0,this.environment(a,this.tick-1).heat);
+          window.MatterAquatic.step(this,a,heat);continue;
+        }
+        if(this.survive(a,before?.[i],this.tick-1) && (this.tick+a.id)%(9-a.genes.agility)===0)this.moveAgent(a);
+      }
       this.settle();
     }
     value(metric){if(metric==='discoveries')return this.seen.size;return Object.hasOwn(this.counters,metric)?this.counters[metric]:Number(this.seen.has(metric));}
@@ -348,17 +487,24 @@
     }
     progress(){return missions.filter(m=>m.mode===this.mode).map(m=>({...m,value:Math.min(m.target,this.value(m.metric)),complete:this.completed.has(m.id)}));}
     stats(){
-      return {population:this.agents.length,grazers:this.agents.filter(a=>a.type==='grazer').length,pollinators:this.agents.filter(a=>a.type==='pollinator').length,residents:this.agents.filter(a=>a.type==='resident').length,powered:this.devices.filter(d=>d.type!=='generator'&&d.type!=='wire'&&this.hasPower(d)).length,devices:this.devices.length,homes:this.homes.length,births:this.counters.births,stock:this.stock,budget:this.budget,discoveries:this.seen.size,stage:this.completed.size};
+      return {population:this.agents.length,grazers:this.agents.filter(a=>a.type==='grazer').length,pollinators:this.agents.filter(a=>a.type==='pollinator').length,residents:this.agents.filter(a=>a.type==='resident').length,powered:this.devices.filter(d=>(d.type==='heater'||d.type==='pump')&&this.hasPower(d)).length,devices:this.devices.length,homes:this.homes.length,births:this.counters.births,stock:this.stock,budget:this.budget,discoveries:this.seen.size,stage:this.completed.size};
     }
     snapshot(){
-      return copy({version:1,mode:this.mode,seed:this.seed,width:this.width,height:this.height,randomState:this.randomState,tick:this.tick,nextId:this.nextId,budget:this.budget,stock:this.stock,
+      return copy({version:2,mode:this.mode,seed:this.seed,width:this.width,height:this.height,randomState:this.randomState,tick:this.tick,nextId:this.nextId,budget:this.budget,stock:this.stock,
         agents:this.agents,devices:this.devices,homes:this.homes,nectarSites:[...this.nectarSites],counters:this.counters,seen:[...this.seen],completed:[...this.completed],event:this.event});
     }
     restore(data){
       const bad=()=>{throw new Error('存档中的工程、生态或模式数据无效');};
-      if(!data||data.version!==1||data.width!==this.width||data.height!==this.height||!modes.some(m=>m.id===data.mode)||!safeInt(data.seed)||!safeInt(data.tick)||!safeInt(data.randomState)||!safeInt(data.nextId,1)||!safeInt(data.stock))bad();
+      if(!data||![1,2].includes(data.version)||data.width!==this.width||data.height!==this.height||!modes.some(m=>m.id===data.mode)||!safeInt(data.seed)||!safeInt(data.tick)||!safeInt(data.randomState)||!safeInt(data.nextId,1)||!safeInt(data.stock))bad();
       if(data.mode==='survival'?!safeInt(data.budget):data.budget!==null)bad();
       if(!Array.isArray(data.agents)||data.agents.length>maxAgents||!Array.isArray(data.devices)||data.devices.length>maxDevices||!Array.isArray(data.homes)||data.homes.length>maxHomes)bad();
+      if(data.version===1){
+        data={...data,agents:data.agents.map(a=>({...a,...healthy()})),counters:{...data.counters,heatDeaths:0,coldDeaths:0,airDeaths:0,saltDeaths:0}};
+      }
+      if(data.version===2 && data.counters && data.counters.saltDeaths===undefined &&
+         !data.agents.some(a=>a?.type==='fish'||a?.condition==='salt')){
+        data={...data,counters:{...data.counters,saltDeaths:0}};
+      }
       const ids=new Set();
       for(const o of [...data.agents,...data.devices,...data.homes]){
         if(!o||!safeInt(o.id,1,data.nextId-1)||ids.has(o.id)||!safeInt(o.x,0,this.width-1)||!safeInt(o.y,0,this.height-1))bad();
@@ -368,6 +514,9 @@
         !a.genes||!safeInt(a.genes.sight,8,22)||!safeInt(a.genes.agility,1,7)||!safeInt(a.genes.tint,0,5))bad();
       for(const d of data.devices)if(!deviceTypes.has(d.type)||typeof d.powered!=='boolean')bad();
       if(!data.counters||flags.some(k=>!safeInt(data.counters[k])))bad();
+      if(ecologyCounters.reduce((total,k)=>total+data.counters[k],0)>data.counters.deaths)bad();
+      for(const a of data.agents)if(!safeInt(a.health,1,100)||!safeInt(a.breath,0,90)||!safeInt(a.chill,0,90)||!safeInt(a.hurtTicks,0,8)||!['normal',...causes].includes(a.condition))bad();
+      for(const a of data.agents)if(a.type==='fish'&&(!safeInt(a.saltStress,0,100)||!safeInt(a.salinity,0,100)))bad();
       if(!Array.isArray(data.nectarSites)||data.nectarSites.length>this.width*this.height||data.nectarSites.some(s=>!Array.isArray(s)||s.length!==2||!safeInt(s[0],0,this.width*this.height-1)||!safeInt(s[1],data.tick+1,data.tick+96))||new Set(data.nectarSites.map(s=>s[0])).size!==data.nectarSites.length)bad();
       const validIds=(items,allowed)=>Array.isArray(items)&&items.length<=allowed.length&&new Set(items).size===items.length&&items.every(id=>allowed.includes(id));
       if(!validIds(data.seen,window.MatterSim.recipes.map(r=>r.id))||!validIds(data.completed,missions.filter(m=>m.mode===data.mode).map(m=>m.id)))bad();
@@ -379,7 +528,7 @@
       if(data.event!==null&&(!data.event||!disasters.some(d=>d.id===data.event.id)||!safeInt(data.event.remaining,1,18)))bad();
       const saved=copy(data);
       for(const k of ['mode','seed','randomState','tick','nextId','budget','stock','agents','devices','homes','counters','event'])this[k]=saved[k];
-      this.seen=new Set(saved.seen);this.completed=new Set(saved.completed);this.nectarSites=new Map(saved.nectarSites);this.connect();this.settle();return this;
+      this.lastLoss=null;this.seen=new Set(saved.seen);this.completed=new Set(saved.completed);this.nectarSites=new Map(saved.nectarSites);this.connect();this.settle();return this;
     }
     draw(ctx){
       ctx.save();
@@ -400,11 +549,15 @@
         }
       }
       for(const a of this.agents){
-        let sprite=sprites[a.type];
-        const phase=Math.floor((this.tick+a.id)/6)%2;
-        if(a.type==='pollinator')sprite=phase?sprites.pollinator:sprites.wings;
-        if(a.type==='grazer'&&a.generation>0&&a.age<75)sprite=sprites.fawn;
-        stamp(ctx,a.x,a.y,sprite,a.heading,a.genes.tint,phase,a.type);
+        const pixels=animalPose(a,this.tick);
+        if(a.type==='fish')window.MatterAquatic.draw(ctx,a,this.tick);
+        else drawPixels(ctx,a.x,a.y,pixels,a.genes.tint,a.type,this.engine);
+        if(a.hurtTicks && a.health<100){
+          const top=a.y+pixels[0][1]-3;
+          ctx.fillStyle='#443747';ctx.fillRect(a.x-4,top,9,2);
+          ctx.fillStyle=a.condition==='cold'?'#a1d5ef':'#f9886b';
+          ctx.fillRect(a.x-4,top,Math.max(1,Math.ceil(9*a.health/100)),1);
+        }
       }
       ctx.restore();
     }
@@ -418,6 +571,7 @@
     wings:['..f.f..','.fafaf.','..ses..','...e...'],
     resident:['..hhh..','.bssh..','..se...','.vvv...','svvvbs.','..dd...','.o.o...'],
     generator:['..d..','..l..','..m..','..m..','..l..','.dld.','.mdm.','ddnnd'],
+    returnNode:['..l..','..m..','ggmgg','.ggg.','..g..'],
     wire:['.l.','dmd','.n.'],
     pump:['.lll....','dmmd..mm','duud..m.','dmmdddd.','.n..nn..'],
     heater:['.d...d.','.laaal.','dmafamd','dmmmmd.','.n..n..'],
@@ -425,15 +579,43 @@
   };
   const coats=['#b68553','#c18b59','#ac7954','#c49268','#bf9068','#a37655'];
   const wings=['#efa858','#daa46a','#dc947c','#eaba61','#d48ab0','#b79dd4'];
-  function stamp(ctx,x,y,rows,face=1,tint=0,phase=0,type=''){
-    const w=rows[0].length,left=x-Math.floor(w/2),top=y-rows.length+1;
+  const poseCache=new WeakMap();
+  function silhouette(rows,face,stride){
+    let variants=poseCache.get(rows);
+    if(!variants){variants=[];poseCache.set(rows,variants);}
+    const index=(face<0?2:0)+(stride?1:0);
+    if(variants[index])return variants[index];
+    const pixels=[],w=rows[0].length;
     for(let r=0;r<rows.length;r++)for(let c=0;c<rows[r].length;c++){
       const key=rows[r][c];if(key==='.')continue;
       let dx=face<0?w-1-c:c;
-      if(phase&&r===rows.length-1&&(type==='grazer'||type==='resident'))dx+=(c%2?1:-1);
-      ctx.fillStyle=type==='grazer'&&key==='c'?coats[tint]:type==='pollinator'&&key==='a'?wings[tint]:palette[key];
-      ctx.fillRect(left+dx,top+r,1,1);
+      if(stride&&r===rows.length-1)dx+=(c%2?1:-1);
+      pixels.push([dx-Math.floor(w/2),r-rows.length+1,key]);
     }
+    variants[index]=pixels;return pixels;
   }
+  function animalPose(a,tick){
+    if(a.type==='fish')return window.MatterAquatic.pose(a,tick);
+    const phase=Math.floor((tick+a.id)/6)%2;
+    let rows=sprites[a.type];
+    if(a.type==='pollinator' && !phase)rows=sprites.wings;
+    if(a.type==='grazer' && a.generation>0 && a.age<75)rows=sprites.fawn;
+    return silhouette(rows,a.heading,phase && a.type!=='pollinator');
+  }
+  function drawPixels(ctx,x,y,pixels,tint,type,engine){
+    const base=ctx.globalAlpha??1;
+    for(const [dx,dy,key] of pixels){
+      if(engine){
+        const gx=x+dx,gy=y+dy;
+        const id=gx>=0&&gy>=0&&gx<engine.width&&gy<engine.height?engine.cells[gy*engine.width+gx]:0;
+        const p=engine.materialProperties[id];
+        ctx.globalAlpha=p.transport==='liquid'?base*(.18+.53*p.transmission):base;
+      }
+      ctx.fillStyle=type==='grazer'&&key==='c'?coats[tint]:type==='pollinator'&&key==='a'?wings[tint]:palette[key];
+      ctx.fillRect(x+dx,y+dy,1,1);
+    }
+    if(engine)ctx.globalAlpha=base;
+  }
+  function stamp(ctx,x,y,rows){drawPixels(ctx,x,y,silhouette(rows,1,false),0,'');}
   window.MatterSystems={Session,modes,items,missions,disasters};
 })();

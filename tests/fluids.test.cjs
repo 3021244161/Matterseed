@@ -15,7 +15,7 @@ function world(width=416,height=232) {
 }
 function run(e,n){for(let t=0;t<n;t++)e.step();}
 function walls(e,left,right,bottom){
-  for(let y=0;y<=bottom;y++)for(const x of [left,right])e.paint(x,y,0,STONE);
+  for(let y=0;y<e.height;y++)for(const x of [left,right])e.paint(x,y,0,STONE);
   for(let x=left+1;x<right;x++)e.paint(x,bottom,0,STONE);
 }
 function levels(e,left,right,bottom,which){
@@ -69,9 +69,12 @@ test('oil and water cannot cross a sealed one-pixel wall or squeeze through a di
     e.paint(8,12,6,id);run(e,180);
     for(let y=0;y<27;y++)for(let x=23;x<47;x++)assert.equal(e.sample(x,y),0);
     const c=world(12,12);
-    for(let y=0;y<12;y++)for(let x=0;x<12;x++)if(x+y===10)c.paint(x,y,0,STONE);
+    // The two load-bearing walls meet at one diagonal corner, leaving a real
+    // lower-right vacancy opposite the filled upper-left cell.
+    for(let y=0;y<12;y++){c.paint(11,y,0,STONE);c.paint(y<5?5:4,y,0,STONE);}
+    for(let x=5;x<12;x++)c.paint(x,0,0,STONE);
     c.paint(2,3,2,id);run(c,110);
-    for(let y=0;y<12;y++)for(let x=0;x<12;x++)if(x+y>10)assert.equal(c.sample(x,y),0);
+    for(let y=0;y<12;y++)for(let x=(y<5?6:5);x<11;x++)assert.notEqual(c.sample(x,y),id);
   }
 });
 test('dry sand remains sand until it touches water, which is incorporated into wet mud',()=>{
@@ -84,7 +87,7 @@ test('dry sand remains sand until it touches water, which is incorporated into w
   assert.ok(seen.includes('wet-sand'));
   assert.ok(e.moisture[e.cells.indexOf(MUD)]>0);
   const natural=world(8,12);
-  for(let y=0;y<11;y++)for(const x of [2,4])natural.paint(x,y,0,STONE);
+  for(let y=0;y<12;y++)for(const x of [2,4])natural.paint(x,y,0,STONE);
   natural.paint(3,11,0,STONE);natural.paint(3,9,0,SAND);
   natural.paint(3,7,0,STONE);natural.paint(3,6,0,WATER);
   // These particles belong to the seed. The player's sole intervention is

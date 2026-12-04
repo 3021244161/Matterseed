@@ -258,8 +258,8 @@ class BrowserAcceptance(unittest.TestCase):
         self.click("#rules");self.pg.select_option("#growth","0");self.click("#apply-rules")
         self.click('[data-material="37"]')
         for x in range(88,130,6):
-            self.point(x,92)
-        self.click('[data-material="105"]');self.point(109,55)
+            self.point(x,229)
+        self.click('[data-material="105"]');self.point(109,192)
         self.steps(110)
         stopped=self.snapshot()
         self.assertIn(105,decode_cells(stopped["engine"]))
@@ -314,7 +314,7 @@ class BrowserAcceptance(unittest.TestCase):
             self.point(170,60)
         saved=self.snapshot()
         self.assertTrue({"desiccate","earthmelt"}<=set(saved["discoveries"]))
-        self.assertEqual(saved["engine"]["version"],2)
+        self.assertEqual(saved["engine"]["version"],3)
         self.assertTrue(saved["engine"]["fields"])
         self.navigate("sandbox");self.click('[data-material="38"]');self.point(250,40)
         immediate=self.snapshot()
@@ -330,7 +330,7 @@ class BrowserAcceptance(unittest.TestCase):
         expect(self.pg.locator(".world-card")).to_have_count(1)
         self.click('[data-save-action="load"]');self.click("#confirm-load")
         upgraded=self.snapshot()
-        self.assertEqual(upgraded["version"],2)
+        self.assertEqual(upgraded["version"],3)
         self.assertEqual(legacy["engine"]["tick"],upgraded["engine"]["tick"])
         self.assertEqual(decode_cells(legacy["engine"]),decode_cells(upgraded["engine"]))
         self.assertTrue(upgraded["engine"]["fields"])
@@ -354,3 +354,70 @@ class BrowserAcceptance(unittest.TestCase):
             self.point(x,146)
         self.steps(130)
         self.assertIn("garden",self.snapshot()["completed"])
+
+    def test_12_legacy_1_1_sleeping_matter_after_loading(self):
+        fixture=Path(__file__).parent/"fixtures"/"matterseed-1.1.json"
+        previous=json.loads(fixture.read_text(encoding="utf8"))
+        self.navigate("worlds")
+        self.pg.set_input_files("#import-file",str(fixture))
+        expect(self.pg.locator(".world-card")).to_have_count(1)
+        self.click('[data-save-action="load"]');self.click("#confirm-load")
+        upgraded=self.snapshot()
+        original=decode_cells(previous["engine"])
+        self.assertEqual(original,decode_cells(upgraded["engine"]))
+        self.assertEqual(upgraded["engine"]["version"],3)
+        self.navigate("sandbox");self.steps(70)
+        moved=decode_cells(self.snapshot()["engine"])
+        for material in [3,10]:
+            before=[i for i,v in enumerate(original) if v==material]
+            after=[i for i,v in enumerate(moved) if v==material]
+            self.assertEqual(len(before),len(after))
+            self.assertGreater(min(after)//416,min(before)//416+50)
+
+    def test_13_atmospheric_heat_and_cold_change_water_via_world_rules(self):
+        for temperature,product,event in [("120",12,"boil"),("-30",10,"freeze")]:
+            self.new("sandbox","empty","Climate "+temperature)
+            self.click("#rules")
+            self.pg.select_option("#ambient-temperature",temperature)
+            self.click("#apply-rules")
+            self.click('[data-material="2"]');self.point(130,226)
+            self.steps(165)
+            seed=self.snapshot()
+            self.assertEqual(seed["engine"]["rules"]["ambientTemperature"],int(temperature))
+            self.assertTrue(event in seed["discoveries"],seed["discoveries"])
+            self.assertGreater(decode_cells(seed["engine"]).count(product),0)
+
+    def test_14_open_and_return_wired_measurements_through_the_probe(self):
+        self.new()
+        self.click('[data-material="32"]')
+        for x in range(80,123,5):
+            self.point(x,230)
+        self.click('[data-library="devices"]');self.click('[data-item="generator"]');self.point(80,230)
+        self.click('[data-tool="probe"]');self.point(100,230)
+        expect(self.pg.locator(".probe-stat").filter(has_text="稳态电流")).to_contain_text("0.00")
+        expect(self.pg.locator(".probe-stat").filter(has_text="材料回路")).to_contain_text("无持续回流")
+        self.click("#dialog-close")
+        self.click('[data-item="returnNode"]');self.point(120,230);self.steps(5)
+        self.click('[data-tool="probe"]');self.point(100,230)
+        expect(self.pg.locator(".probe-stat").filter(has_text="材料回路")).to_contain_text("已接通")
+        reading=self.pg.locator(".probe-stat").filter(has_text="稳态电流").locator("strong").inner_text()
+        self.assertGreater(float(reading.split()[0]),0)
+        self.click("#dialog-close")
+
+    def test_15_deep_burial_in_a_played_world_tracks_parent_material(self):
+        self.new("sandbox","empty","Sediment")
+        self.click('[data-material="5"]');self.point(150,230)
+        self.click('[data-material="39"]');self.point(190,230)
+        self.click('[data-material="37"]')
+        for x in [142,147,152,157,182,187,192,197]:
+            for y in [230,225,221,217,214]:
+                self.point(x,y)
+        self.steps(550)
+        middle=self.snapshot()
+        self.assertIn("peatbed",middle["discoveries"])
+        self.assertIn("aquatic-silt",middle["discoveries"])
+        self.navigate("sandbox");self.steps(1200)
+        mature=self.snapshot()
+        self.assertIn("organic-oil",mature["discoveries"])
+        self.assertIn("coalification",mature["discoveries"])
+        self.assertIn(29,decode_cells(mature["engine"]));self.assertIn(11,decode_cells(mature["engine"]))

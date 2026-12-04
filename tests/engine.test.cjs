@@ -51,6 +51,7 @@ test('each paintable material has an ID, properties and at least one described u
 test('powder falls, slides to the floor, and keeps its individual color', () => {
   const sim = world();
   for (let x = 0; x < sim.width; x++) sim.paint(x, 12, 0, 3);
+  for (let y = 13; y < sim.height; y++) for (const x of [0, sim.width-1]) sim.paint(x,y,0,3);
   sim.paint(12, 1, 0, 1);
   const color = sim.colors[sim.width + 12];
   advance(sim, 30);
@@ -62,7 +63,7 @@ test('powder falls, slides to the floor, and keeps its individual color', () => 
   assert.equal(sim.sample(12, 17), 1);
 });
 
-test('identical terrain seeds reproduce editable scene pixels; an idle valley preserves them', () => {
+test('identical seeds reproduce scene pixels; the valley retains its bedrock as loose material settles', () => {
   global.document = {createElement: memoryCanvas};
   const generate = seed => window.MatterLandscape.generate('valley', 416, 232, seed);
   const scene = generate(1006);
@@ -73,8 +74,15 @@ test('identical terrain seeds reproduce editable scene pixels; an idle valley pr
   assert.throws(() => generate(-1), /种子/);
   const sim = new Engine(memoryCanvas(), scene);
   advance(sim, 600);
-  assert.deepEqual(sim.cells, scene.cells);
-  assert.deepEqual(sim.colors, scene.colors);
+  for(const id of [3,4,5,8,14]){
+    const layered=[...sim.foliage.layers.values()].filter(leaf=>leaf.id===id).length;
+    assert.equal(sim.cells.filter(v=>v===id).length+layered,scene.cells.filter(v=>v===id).length);
+  }
+  assert.deepEqual(sim.cells.slice(-sim.width),scene.cells.slice(-sim.width));
+  assert.deepEqual(sim.colors.slice(-sim.width),scene.colors.slice(-sim.width));
+  let unchanged=0;
+  for(let i=0;i<sim.cells.length;i++)if(scene.cells[i] && scene.cells[i]===sim.cells[i]&&scene.colors[i]===sim.colors[i])unchanged++;
+  assert.ok(unchanged > scene.cells.filter(Boolean).length * .98);
   const rock = sim.cells.indexOf(3), y = Math.floor(rock / sim.width);
   assert.notEqual(rock, -1);
   sim.paint(rock % sim.width, y, 0, 0, 'erase');
@@ -105,6 +113,8 @@ test('connected water columns equalize through a buried U-pipe and preserve thei
     sim.paint(x, 15, 0, 3);
     if (x >= 6 && x <= 10) sim.paint(x, 13, 0, 3);
   }
+  for(let y=16;y<sim.height;y++)sim.paint(4,y,0,3);
+  for(let x=4;x<=12;x++)sim.paint(x,1,0,3);
   for (let x = 5; x <= 11; x++) sim.paint(x, 14, 0, 2);
   for (let y = 6; y < 14; y++) sim.paint(5, y, 0, 2);
   advance(sim, 50);
@@ -230,6 +240,8 @@ test('floating-island waterfall circulates real lake water and resumes a determi
   assert.equal(sim.sample(outlet.x, outlet.y), 2);
   assert.equal(water(sim.cells), available);
   sim.restore(source);
+  sim.paint(outlet.x+1,outlet.y,0,0,'erase');
+  sim.paint(outlet.x+1,outlet.y,0,3);
   sim.paint(outlet.x, outlet.y, 0, 0, 'erase');
   sim.paint(outlet.x, outlet.y, 0, 3);
   advance(sim, 3);
@@ -243,6 +255,14 @@ test('floating-island waterfall circulates real lake water and resumes a determi
   sim.paint(outlet.x + 1, outlet.y, 0, 3);
   sim.paint(outlet.x, outlet.y - 1, 0, 0, 'erase');
   sim.paint(outlet.x, outlet.y - 1, 0, 3);
+  // Fasten this observation hood to a pier inside the island. An unsupported
+  // roof pixel would itself fall into the opened outlet on the next tick.
+  for(let x=outlet.x-1;x<=anchor.x+5;x++){
+    sim.paint(x,outlet.y-1,0,0,'erase');sim.paint(x,outlet.y-1,0,3);
+  }
+  for(let y=outlet.y;y<=outlet.y+8;y++){
+    sim.paint(anchor.x+5,y,0,0,'erase');sim.paint(anchor.x+5,y,0,3);
+  }
   sim.step();
   assert.equal(sim.sample(outlet.x, outlet.y), 0);
 });
@@ -295,6 +315,12 @@ test('all core journal entries can be observed using their listed materials or t
   for (const recipe of base) {
     const seen = [];
     const sim = world(18, 18, 31, id => seen.push(id));
+    const buried={ 'buried-wood':5,'buried-leaves':8,'peatbed':41,'coalification':44,'aquatic-silt':39 };
+    if(Object.hasOwn(buried,recipe.id)){
+      require('./geology-fixture.cjs').core(sim,buried[recipe.id]);
+      for(let n=0;n<1600&&!seen.includes(recipe.id);n++)sim.step();
+      assert.ok(seen.includes(recipe.id),recipe.id);continue;
+    }
     if(baseBiology.includes(recipe.id)) {
       cultivate(sim,recipe);
       advance(sim,180);

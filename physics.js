@@ -19,7 +19,14 @@
       const glass = id === 19 || /glass|quartz|crystal|amber|agate/i.test(english);
       const frozen =
         [10, 17, 143, 144, 147, 148, 149].includes(id) && /ice|snow|frost|sleet|hail/i.test(english);
-      const density = id === 0 ? 0.1 : densities[id] || (metal ? 14 : wood ? 5 : plant ? 4 : 11);
+      const density =
+        id === 0
+          ? 0.1
+          : has([10, 147, 149], id)
+            ? 5.5
+            : id === 148
+              ? 5.7
+              : densities[id] || (metal ? 14 : soil ? 9 : wood ? 5 : plant ? 4 : 11);
       const spawnTemperature =
         { 6: 920, 9: 1260, 12: 128, 20: 70, 21: 620, 34: 1300, 45: 80 }[id] ?? (frozen ? -12 : AMBIENT);
       const mineral = !fuel && !water && !gas && !frozen;
@@ -31,7 +38,8 @@
       return Object.freeze({
         density,
         mass: density,
-        gravity: phase === 1 || phase === 2,
+        gravity: !gas,
+        transport: gas ? 'gas' : fluid ? 'liquid' : phase === 1 ? 'grain' : 'cohesive',
         viscosity: !fluid ? 0 : id === 9 ? 0.87 : id === 15 ? 0.92 : oil ? 0.4 : water ? 0.06 : 0.57,
         spawnTemperature,
         initialMoisture: water
@@ -169,6 +177,9 @@
       corrosion: new Uint8Array(n),
       growthAge: new Uint16Array(n),
       plantKind: new Uint8Array(n),
+      plantStress: new Uint8Array(n),
+      burialAge: new Uint16Array(n),
+      organicOrigin: new Uint8Array(n),
     };
     for (let i = 0; i < n; i++) {
       const p = properties[cells[i]];
@@ -196,7 +207,9 @@
     const p = e.materialProperties[id];
     e.temperature[i] = p.spawnTemperature;
     e.moisture[i] = p.initialMoisture;
-    e.burning[i] = e.charge[i] = e.corrosion[i] = e.growthAge[i] = e.plantKind[i] = 0;
+    e.burning[i] = e.charge[i] = e.corrosion[i] = e.growthAge[i] = e.plantKind[i] = e.plantStress[i] = 0;
+    e.burialAge[i] = 0;
+    e.organicOrigin[i] = 0;
     e.lightDirty[i % e.width] = 1;
     if (old === 70 || id === 70) e.magneticDistance = null;
     if (old === 70) e.magnets.delete(i);
@@ -212,6 +225,9 @@
     'corrosion',
     'growthAge',
     'plantKind',
+    'plantStress',
+    'burialAge',
+    'organicOrigin',
   ];
   function exchange(e, a, b) {
     for (const key of movingFields) {
@@ -245,6 +261,9 @@
         const emission = e.burning[i] ? 94 : p.emission;
         light[i] = Math.max(incident, emission);
         incident = Math.max(Math.round(incident * p.transmission), emission);
+        const leaf = e.foliage?.layers.size && e.foliage.at(i);
+        if (leaf)
+          incident = Math.max(Math.round(incident * props[leaf.id].transmission), leaf.burning ? 94 : 0);
         if (incident < 5 && cells[i]) incident = 0;
       }
     }
@@ -358,7 +377,7 @@
         const id = e.cells[j];
         if (!id) {
           if (toward < 0 && distance[j] === span - 1) toward = j;
-        } else if (!e.materialProperties[id].gravity && e.materialProperties[id].density > 1) {
+        } else if (e.materialProperties[id].transport === 'cohesive') {
           anchored = true;
           break;
         }
@@ -388,6 +407,7 @@
         e.corrosion[i],
         e.growthAge[i],
         e.plantKind[i],
+        e.plantStress[i],
       ];
       let end = i + 1;
       for (; end < e.cells.length && end - i < 65535; end++) {
@@ -399,15 +419,16 @@
           e.charge[end] !== tuple[3] ||
           e.corrosion[end] !== tuple[4] ||
           e.growthAge[end] !== tuple[5] ||
-          e.plantKind[end] !== tuple[6]
+          e.plantKind[end] !== tuple[6] ||
+          e.plantStress[end] !== tuple[7]
         )
           break;
       }
       const run = end - i;
       let mask = 0;
-      for (let k = 0; k < 7; k++) if (tuple[k]) mask |= 1 << k;
+      for (let k = 0; k < tuple.length; k++) if (tuple[k]) mask |= 1 << k;
       bytes.push(run & 255, run >> 8, mask);
-      for (let k = 0; k < 7; k++)
+      for (let k = 0; k < tuple.length; k++)
         if (mask & (1 << k)) {
           bytes.push(tuple[k] & 255);
           if (k === 0 || k === 5) bytes.push((tuple[k] >> 8) & 255);
@@ -418,13 +439,13 @@
     for (let i = 0; i < bytes.length; i += 16384) binary += String.fromCharCode(...bytes.slice(i, i + 16384));
     return btoa(binary);
   }
-  function decode(cells, props, data) {
+  function decode(cells, props, data, version = 3) {
     const out = allocate(cells, props);
     if (data === undefined) return out;
     const bad = () => {
       throw new Error('存档中的物理场数据无效');
     };
-    if (typeof data !== 'string' || !data.length || data.length > cells.length * 16 + 8) bad();
+    if (typeof data !== 'string' || !data.length || data.length > cells.length * 18 + 8) bad();
     const bytes = Uint8Array.from(atob(data), (s) => s.charCodeAt(0));
     let i = 0,
       pos = 0;
@@ -432,9 +453,9 @@
       if (pos + 3 > bytes.length) bad();
       const count = bytes[pos++] | (bytes[pos++] << 8),
         mask = bytes[pos++];
-      if (!count || mask > 127 || i + count > cells.length) bad();
-      const vals = new Int32Array(7);
-      for (let k = 0; k < 7; k++)
+      if (!count || (version < 3 && mask > 127) || i + count > cells.length) bad();
+      const vals = new Int32Array(8);
+      for (let k = 0; k < vals.length; k++)
         if (mask & (1 << k)) {
           if (pos >= bytes.length) bad();
           let v = bytes[pos++];
@@ -466,6 +487,7 @@
           out.corrosion[j] = vals[4];
           out.growthAge[j] = vals[5];
           out.plantKind[j] = vals[6];
+          out.plantStress[j] = vals[7];
         }
       i += count;
     }

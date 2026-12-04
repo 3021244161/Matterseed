@@ -418,7 +418,7 @@
       }
     }
   }
-  function floatingScene(bg,fg,rng,variation){
+  function floatingScene(bg,fg,rng,variation,supportPoints){
     const shift=(x,range)=>variation?Math.round(noise(x,27,variation)*range):0;
     const sunX=204+shift(150,19),sunY=38+shift(121,6);
     for(let y=0;y<H;y++) {
@@ -542,6 +542,7 @@
     function island(cx,base,width,depth,n){
       cx+=shift(n,6);base+=shift(n+31,6);
       const left=cx-width/2,topAt=x=>Math.round(base+noise(x,8,n)*1.6+noise(x,3,n+37)*.8+noise(x,21,n)*2.2+(x-cx)/width*(n===181?-5:5));
+      supportPoints.push({x:cx,y:topAt(cx)+Math.max(1,Math.floor(depth/2))});
       const section=n===87?[[0,.07],[.1,.31],[.17,.26],[.28,.67],[.34,.54],[.41,.65],[.47,.64],[.54,.91],[.60,1],[.69,.58],[.74,.55],[.85,.27],[.9,.32],[1,.05]]:[[0,.07],[.065,.21],[.15,.23],[.21,.57],[.27,.52],[.33,.71],[.38,.68],[.45,.95],[.5,1],[.56,.78],[.62,.74],[.71,.46],[.77,.58],[.82,.34],[.90,.28],[1,.035]];
       for(let x=Math.round(left);x<=left+width;x++){
         const u=clamp01((x-left)/width),top=topAt(x),d=Math.max(1,Math.round(depth*profile(u,section)+noise(x,4,n+12)*2));
@@ -646,10 +647,11 @@
     const sourceColors=new Uint32Array(W*H), sourceCells=new Uint8Array(W*H);
     const bg=surface(skyPixels), fg=surface(sourceColors,sourceCells);
     let spring;
+    const supportPoints=[];
     if(preset==='empty') {
       for(let y=0;y<H;y++)bg.span(0,W-1,y,mix(palette.sky[0],palette.sky[2],y/H));
     } else if(preset==='hanging') {
-      spring=floatingScene(bg,fg,rng,variation);
+      spring=floatingScene(bg,fg,rng,variation,supportPoints);
     } else {
       skyAndMountains(bg,palette,rng,variation);
       earth(bg,fg,sourceColors,sourceCells,palette,preset,rng,variation);
@@ -676,7 +678,25 @@
       }
     }
     context.putImageData(data,0,0);
-    return {background,cells,colors,seed:seedNumber,spring};
+    const supportAnchors=[];
+    for(const p of supportPoints){
+      const x=Math.min(width-1,Math.round(p.x*width/W));
+      const y=Math.min(height-1,Math.round(p.y*height/H));
+      let index=-1,best=Infinity,turfIndex=-1,turfDistance=Infinity;
+      const rx=Math.max(1,Math.ceil(5*width/W)),ry=Math.max(1,Math.ceil(5*height/H));
+      for(let yy=Math.max(0,y-ry);yy<=Math.min(height-1,y+ry);yy++){
+        for(let xx=Math.max(0,x-rx);xx<=Math.min(width-1,x+rx);xx++){
+          const i=yy*width+xx,distance=(xx-x)**2+(yy-y)**2;
+          if((cells[i]===3 || cells[i]===4) && distance<best){index=i;best=distance;}
+          else if(cells[i]===8 && distance<turfDistance){turfIndex=i;turfDistance=distance;}
+        }
+      }
+      // A very small islet can consist entirely of turf at this grid resolution.
+      if(index<0)index=turfIndex;
+      if(index>=0)supportAnchors.push({index,id:cells[index],color:colors[index]});
+    }
+    return {background,cells,colors,seed:seedNumber,spring,supportAnchors,
+      ambientTemperature:preset==='frost'?-30:preset==='volcanic'?45:20};
   }
   window.MatterLandscape={generate};
 })();

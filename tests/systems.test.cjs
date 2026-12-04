@@ -109,6 +109,7 @@ test('deer forage, breed, pass down alleles and return compost when starved',()=
 test('butterflies feed, leave pollinated seeds and deplete a flower until its nectar regrows',()=>{
   const world=blank('genesis'),{sys,engine}=world;
   for(let x=2;x<40;x++)engine.paint(x,19,0,3);
+  for(let y=20;y<engine.height;y++)engine.paint(15,y,0,3);
   engine.write(18*engine.width+15,38);sys.place('pollinator',15,17);
   run(world,8);
   assert.equal(sys.counters.pollinated,1);
@@ -122,7 +123,10 @@ test('growth settings pause reproduction and pollen, retain foraging and buildin
     const world=blank(),{sys,engine}=world;
     engine.rules.growth=rate;
     for(let x=0;x<engine.width;x++){engine.paint(x,21,0,3);engine.write(20*engine.width+x,8);}
+    for(let y=22;y<engine.height;y++)engine.write(y*engine.width+12,3);
     sys.place('grazer',11,19);sys.place('grazer',14,19);
+    // Hold nutrition and breeding readiness equal while comparing both clocks.
+    for(const a of sys.agents){a.energy=120;a.cooldown=24;}
     return world;
   }
   function firstBirth(world,max){
@@ -132,12 +136,14 @@ test('growth settings pause reproduction and pollen, retain foraging and buildin
   const normal=firstBirth(deerHabitat(1),400), fast=firstBirth(deerHabitat(2),400);
   assert.ok(normal>fast&&fast>0,'Double growth shortens time to the first inherited offspring');
   const paused=deerHabitat(0);
+  for(const a of paused.sys.agents)a.energy=75;
   assert.equal(firstBirth(paused,50),0);assert.ok(paused.sys.counters.fed>0);
   paused.engine.rules.growth=1;assert.ok(firstBirth(paused,400)>0);
 
   const blossom=blank('genesis',12,15),{sys,engine}=blossom;
   engine.rules.growth=0;
   for(let x=0;x<12;x++){engine.paint(x,13,0,3);if(x%2)engine.write(12*engine.width+x,38);}
+  engine.write(14*engine.width+5,3);
   sys.place('pollinator',5,11);run(blossom,8);
   assert.ok(sys.counters.fed>0);assert.equal(sys.counters.pollinated,0);
   const [site,ripe]=[...sys.nectarSites][0];

@@ -43,11 +43,45 @@
   const worlds = new WeakMap();
   const property = (e, i) => e.materialProperties[e.cells[i]];
   const metal = (id) => id === METAL || id === IRON || id === COPPER;
-  const liquidWater = (id) => id === WATER || id === SPRING || id === BRINE;
+  const liquidWater = (id) => id === WATER || id === SPRING || id === BRINE || id === 146;
+  // The reserve is stored in the existing per-particle life byte while frozen.
+  // Dense glacier ice needs more input than a snowflake or partly melted slush.
+  const latent = { 10: 198, 17: 48, 143: 32, 144: 45, 147: 86, 148: 18, 149: 222 };
+  const frozen = (id) => latent[id] !== undefined;
   const source = (id) => id === FIRE || id === EMBER;
-  const resting = (e, id) =>
-    id === ICE || id === SNOW ? Math.min(0, e.materialProperties[id].spawnTemperature) : room;
-  const live = (e, i) => e.burning[i] || source(e.cells[i]) || e.temperature[i] !== resting(e, e.cells[i]);
+  const targetAt = (e, s, i) => (s.ambient !== room && i <= s.sky[i % e.width] ? s.ambient : room);
+  const live = (e, s, i) =>
+    e.burning[i] ||
+    frozen(e.cells[i]) ||
+    source(e.cells[i]) ||
+    e.cells[i] === STEAM ||
+    e.cells[i] === LAVA ||
+    e.cells[i] === MOLTEN ||
+    e.temperature[i] !== targetAt(e, s, i);
+  const openAir = (e, i) => !e.cells[i] || e.materialProperties[e.cells[i]].transport === 'gas';
+  function skyLimit(e, x) {
+    let i = x;
+    while (i + e.width < e.cells.length && openAir(e, i)) i += e.width;
+    return i;
+  }
+  function syncClimate(e, s) {
+    const target = e.rules?.ambientTemperature ?? room,
+      changed = target !== s.ambient;
+    if (!changed && !s.skyChanges) return;
+    s.ambient = target;
+    for (let x = 0; x < e.width; x++) {
+      if (!changed && !s.skyDirty[x]) continue;
+      const old = s.sky[x],
+        next = skyLimit(e, x);
+      s.skyDirty[x] = 0;
+      s.sky[x] = next;
+      if (changed || (old !== next && s.ambient !== room)) {
+        const first = changed ? x : Math.min(old, next);
+        for (let i = first; i <= Math.max(next, old); i += e.width) if (live(e, s, i)) mark(e, s, i);
+      }
+    }
+    s.skyChanges = 0;
+  }
   const flameTemperature = (e, i) =>
     e.burning[i]
       ? Math.max(e.temperature[i], e.cells[i] === OIL ? 800 : 740)
@@ -67,9 +101,14 @@
       apply: new Uint8Array(count),
       delta: new Float32Array(e.cells.length),
       count: 0,
+      ambient: e.rules?.ambientTemperature ?? room,
+      sky: new Int32Array(e.width),
+      skyDirty: new Uint8Array(e.width),
+      skyChanges: 0,
     };
     worlds.set(e, state);
-    for (let i = 0; i < e.cells.length; i++) if (live(e, i)) mark(e, state, i);
+    for (let x = 0; x < e.width; x++) state.sky[x] = skyLimit(e, x);
+    for (let i = 0; i < e.cells.length; i++) if (live(e, state, i)) mark(e, state, i);
   }
   const tile = (e, s, i) => (Math.floor(i / e.width) >> 3) * s.cols + (i % e.width >> 3);
   function mark(e, s, i) {
@@ -81,7 +120,14 @@
   }
   function touch(e, i) {
     const s = worlds.get(e);
-    if (s && live(e, i)) mark(e, s, i);
+    if (!s) return;
+    const x = i % e.width,
+      roof = s.sky[x];
+    if (!s.skyDirty[x] && ((i === roof && openAir(e, i)) || (i < roof && !openAir(e, i)))) {
+      s.skyDirty[x] = 1;
+      s.skyChanges++;
+    }
+    if (live(e, s, i)) mark(e, s, i);
   }
   function onTile(e, s, t, apply) {
     const x0 = (t % s.cols) * size,
@@ -120,6 +166,27 @@
     const id = e.cells[i],
       p = property(e, i);
     let t = Math.round(Math.max(-240, Math.min(2800, input)));
+    const meltable = frozen(id);
+    if (meltable) {
+      // Deterministic fractional rounding lets a long, modest heat flux melt
+      // ice without warming every cell inside an insulated glacier for free.
+      const heat = Math.max(-240, Math.min(2800, input));
+      const frac = ((e.tick * 17 + i * 13) & 63) / 64;
+      t = Math.floor(heat) + (frac < heat - Math.floor(heat) ? 1 : 0);
+      if (heat > 0) {
+        const energy = heat / 4;
+        const gain = Math.floor(energy) + (frac < energy - Math.floor(energy) ? 1 : 0);
+        if (t >= 90 || e.life[i] + gain >= latent[id]) {
+          const conducted = adjacent(e, i, (kind, n) => metal(kind) && e.temperature[n] >= 26);
+          change(e, i, WATER, Math.max(1, Math.min(38, t)), 'thaw');
+          if (conducted) e.unlock('conduction');
+          return;
+        }
+        e.life[i] = Math.min(255, e.life[i] + gain);
+        t = 0;
+      } else if (heat < 0 && e.life[i])
+        e.life[i] = Math.max(0, e.life[i] - Math.max(1, Math.floor(-heat / 4)));
+    }
     if (e.burning[i]) {
       const above = e.neighbor(i, 2);
       if (above >= 0 && liquidWater(e.cells[above])) {
@@ -131,7 +198,8 @@
         return;
       }
     }
-    if (!liquidWater(id) && id !== ICE && id !== SNOW && id !== STEAM && id !== AIR) t = dry(e, i, t);
+    if (!liquidWater(id) && !meltable && id !== STEAM && id !== CLOUD && id !== RAINCLOUD && id !== AIR)
+      t = dry(e, i, t);
     e.temperature[i] = t;
     if (id === AIR) return;
 
@@ -146,14 +214,21 @@
       change(e, i, ICE, Math.min(-4, t), 'freeze');
       return;
     }
-    if ((id === ICE || id === SNOW) && t >= 1) {
-      const conducted = adjacent(e, i, (kind, n) => metal(kind) && e.temperature[n] >= 26);
-      change(e, i, WATER, Math.max(2, Math.min(38, t)), 'thaw');
-      if (conducted) e.unlock('conduction');
+    if (id === STEAM && t <= 85) {
+      const surface = adjacent(
+        e,
+        i,
+        (kind, n) => e.materialProperties[kind].gravity && e.temperature[n] < 70,
+      );
+      change(e, i, surface ? WATER : CLOUD, Math.max(1, t), surface ? 'condense' : 'cloud');
       return;
     }
-    if (id === STEAM && t < 52) {
-      change(e, i, WATER, Math.max(18, t), 'condense');
+    if ((id === CLOUD || id === RAINCLOUD) && t >= 100) {
+      change(e, i, STEAM, Math.max(105, t), 'boil');
+      return;
+    }
+    if ((id === CLOUD || id === RAINCLOUD) && t <= -4) {
+      change(e, i, SNOW, t, 'freeze');
       return;
     }
     if ((id === SOIL || id === 37) && !e.moisture[i] && t >= p.heatResistance) {
@@ -241,7 +316,7 @@
     if ((e.tick + i) % 12 === 0) emitAbove(e, i, FIRE);
   }
   function exchange(e, s, i, n, t, a) {
-    const neighborActive = live(e, n);
+    const neighborActive = live(e, s, n);
     if (neighborActive && n < i) return;
     const other = flameTemperature(e, n),
       gap = t - other;
@@ -264,7 +339,9 @@
   }
   function step(e) {
     const s = worlds.get(e);
-    if (!s || !s.count) return;
+    if (!s) return;
+    syncClimate(e, s);
+    if (!s.count) return;
     const queue = s.queued;
     s.queued = s.pending;
     s.pending = queue;
@@ -274,7 +351,7 @@
     for (let tileId = 0; tileId < queue.length; tileId++)
       if (queue[tileId])
         onTile(e, s, tileId, (i) => {
-          if (!live(e, i)) return;
+          if (!live(e, s, i)) return;
           const t = flameTemperature(e, i),
             p = property(e, i);
           for (let d = 0; d < 4; d++) {
@@ -287,23 +364,41 @@
         onTile(e, s, tileId, (i) => {
           const flux = s.delta[i];
           s.delta[i] = 0;
-          if (!flux && !live(e, i)) return;
+          if (!flux && !live(e, s, i)) return;
           const id = e.cells[i],
             wasBurning = e.burning[i],
             base = flameTemperature(e, i);
-          const ambient = resting(e, id);
+          const ambient = targetAt(e, s, i),
+            exposed = i <= s.sky[i % e.width];
           let temp = base + flux;
-          if (!source(id) && !wasBurning) {
+          if (frozen(id) && exposed) {
+            // Open air supplies real energy for surface thaw. A deeply buried
+            // layer receives heat through its neighbours instead.
+            temp += ((ambient - temp) * 0.023) / Math.sqrt(property(e, i).heatCapacity);
+          } else if (!source(id) && !wasBurning && !frozen(id) && (exposed || s.ambient === room)) {
             // Air vents heat faster than dense material; small residuals settle exactly.
-            const leak = id === AIR ? 0.078 : id === STEAM ? 0.0015 : 0.0009;
+            const p = property(e, i);
+            const leak =
+              id === AIR
+                ? 0.078
+                : exposed && s.ambient !== room
+                  ? (0.047 * (1 - 0.55 * p.insulation)) / Math.sqrt(p.heatCapacity)
+                  : id === STEAM
+                    ? 0.0015
+                    : 0.0009;
             const excess = temp - ambient;
             if (Math.abs(excess) > 0.5)
               temp -= Math.sign(excess) * Math.min(Math.abs(excess), Math.max(0.55, Math.abs(excess) * leak));
           }
+          if (s.ambient !== room && !frozen(id)) {
+            const whole = Math.floor(temp),
+              part = temp - whole;
+            temp = whole + Number(((e.tick * 17 + i * 13) & 63) < part * 64);
+          }
           phase(e, i, temp);
           if (wasBurning && e.burning[i] && e.cells[i] === id) consume(e, i);
           if (Boolean(wasBurning) !== Boolean(e.burning[i])) e.lightDirty[i % e.width] = 1;
-          touch(e, i);
+          if (live(e, s, i)) mark(e, s, i);
         });
     e.frameDirty = true;
   }
@@ -318,10 +413,6 @@
     }
     if (!heat && id === EMBER) {
       change(e, i, ASH, 45);
-      return;
-    }
-    if (!heat && id === CLOUD) {
-      change(e, i, RAINCLOUD, 10);
       return;
     }
     if (!heat && e.burning[i]) {
@@ -351,8 +442,7 @@
         !e.burning[n] &&
         (e.materialProperties[id].flammability > 0 ||
           liquidWater(id) ||
-          id === ICE ||
-          id === SNOW ||
+          frozen(id) ||
           id === MUD ||
           id === WAX ||
           id === PEAT),
