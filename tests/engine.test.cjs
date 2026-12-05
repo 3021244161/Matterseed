@@ -263,6 +263,26 @@ test('floating-island waterfall circulates real lake water and resumes a determi
   assert.equal(sim.sample(outlet.x, outlet.y), 0);
 });
 
+test('the island spring carries an actual saltwater parcel after its intake has turned saline', () => {
+  global.document = {createElement: memoryCanvas};
+  const scene = window.MatterLandscape.generate('hanging',416,232,1729);
+  const sim = new Engine(memoryCanvas(),scene);
+  const {intake,outlet} = scene.spring;
+  const target = outlet.y*sim.width+outlet.x;
+  for (let y=intake.y;y<=intake.y+5;y++) {
+    for (let x=intake.x-6;x<=intake.x+6;x++) sim.write(y*sim.width+x,201);
+  }
+  const from=intake.y*sim.width+intake.x;
+  sim.write(from,35);
+  sim.temperature[from]=64;sim.oilResidue[from]=17;
+  sim.write(target,0);
+  sim.feedSpring();
+  assert.equal(sim.cells[from],0);
+  assert.equal(sim.cells[target],35);
+  assert.equal(sim.temperature[target],64);assert.equal(sim.oilResidue[target],17);
+  assert.equal(sim.cells.filter(id=>id===35).length,1);
+});
+
 test('adjacent matter reacts, continuously unlocks repeat attempts and allows multi-step chains', () => {
   const seen = [];
   const sim = world(42, 26, 27, id => seen.push(id));

@@ -41,32 +41,52 @@ test('fire and smoke cannot cut diagonally between two closed faces; opening a s
   }
 });
 
-test('one local flame advances across brush-sized bands of wood and oil over time',()=>{
+test('one local flame advances along exposed brush-sized bands of wood and oil before their cores ignite',t=>{
   for(const fuel of [5,11]){
     const {e,discoveries}=world(100,30);
     for(let x=8;x<=87;x+=2)e.paint(x,18,3,fuel);
     e.paint(3,18,2,6);
-    const samples=[7,18,36,60,80].map(x=>({x,i:18*e.width+x,first:0,surface:0}));
+    const samples=[7,18,36,60,80].map(x=>({x,i:18*e.width+x,core:0,surface:0}));
     let residual;
-    // The zero-gravity oil band keeps its shape. Its middle can ignite only
-    // after burning away the layer that separates it from the gas outside.
-    for(let tick=1;tick<=(fuel===11?1100:450);tick++){
+    // In zero gravity these bands keep their shape. Their cores acquire
+    // an air face only after some of the surrounding material burns away.
+    for(let tick=1;tick<=1100;tick++){
       e.step();
-      if(fuel===11)for(const s of samples)if(!s.surface){
+      for(const s of samples)if(!s.surface){
         for(let y=15;y<=21;y++)if(e.burning[y*e.width+s.x]){s.surface=tick;break;}
       }
-      for(const s of samples)if(!s.first&&e.burning[s.i]){
+      for(const s of samples)if(!s.core&&e.burning[s.i]){
         assert.equal(e.cells[s.i],fuel,'a newly ignited cell still contains fuel');
-        s.first=tick;
+        s.core=tick;
       }
       if(tick===100)residual=e.cells[samples.at(-1).i];
     }
-    const first=samples.map(s=>s.first);
+    const first=samples.map(s=>s.surface);
     assert.ok(first.every((t,n)=>n===0?t>1:t>first[n-1]+5),JSON.stringify({fuel,first}));
-    if(fuel===11)assert.ok(samples.every(s=>s.surface>0 && s.surface<s.first));
+    assert.ok(samples.every(s=>s.core>s.surface),JSON.stringify({fuel,samples}));
+    t.diagnostic(JSON.stringify({fuel,surface:first,core:samples.map(s=>s.core)}));
     assert.equal(residual,fuel);
     assert.ok(discoveries.includes(fuel===5?'char':'oilfire'));
     assert.notEqual(e.cells[samples[0].i],fuel);
+  }
+});
+
+test('radiation between stepped bark faces follows a local open pore and cannot cross a solid or liquid corner',()=>{
+  function firstTick(corner) {
+    const {e}=world(),w=e.width,source=10*w+10,target=source+w+1;
+    e.write(source,5);e.temperature[source]=740;e.moisture[source]=0;e.burning[source]=90;
+    e.write(target,5);
+    e.write(source+1,corner);e.write(source+w,corner);
+    window.MatterThermal.touch(e,source);
+    e.step();
+    return {warmth:e.temperature[target],burn:e.burning[target]};
+  }
+  const open=firstTick(0);
+  assert.ok(open.warmth>20&&open.warmth<230,'a dry, exposed diagonal face warms before it can ignite');
+  assert.equal(open.burn,0);
+  for(const barrier of [2,35,201]){
+    const closed=firstTick(barrier);
+    assert.deepEqual(closed,{warmth:20,burn:0});
   }
 });
 

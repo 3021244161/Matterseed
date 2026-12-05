@@ -5,6 +5,9 @@
   const POWDER = 1,
     LIQUID = 2,
     GAS = 3;
+  const BRINE = 35;
+  const isFreshWater = id => id===2 || id===36 || id===146;
+  const isAqueousWater = id => id===BRINE || isFreshWater(id);
 
   class FluidSolver {
     constructor(engine, motion) {
@@ -14,6 +17,64 @@
       this.pass = 0;
       this.component = 0;
       this.rafts = [];
+      this.brineFront=[];
+      this.nextBrineFront=[];
+      this.brineQueued=new Uint8Array(engine.cells.length);
+    }
+
+    touchesBrine(i) {
+      const {cells,width:w}=this.engine,x=i%w;
+      return (x>0&&cells[i-1]===BRINE)||(x+1<w&&cells[i+1]===BRINE)||
+        cells[i-w]===BRINE||cells[i+w]===BRINE;
+    }
+    queueFresh(i) {
+      if(!this.brineQueued[i]&&isFreshWater(this.engine.cells[i])){
+        this.brineQueued[i]=1;
+        this.brineFront.push(i);
+      }
+    }
+    noteBrineContact(i) {
+      const e=this.engine,id=e.cells[i],counts=e.support?.counts;
+      if(!counts)return;
+      if(id===BRINE){
+        if(!counts[2]&&!counts[36]&&!counts[146])return;
+        const w=e.width,x=i%w;
+        if(x>0)this.queueFresh(i-1);
+        if(x+1<w)this.queueFresh(i+1);
+        if(i>=w)this.queueFresh(i-w);
+        if(i+w<e.cells.length)this.queueFresh(i+w);
+      }else if(counts[BRINE]&&isFreshWater(id)&&!this.brineQueued[i]&&this.touchesBrine(i)){
+        this.queueFresh(i);
+      }
+    }
+    rebuildBrineFront() {
+      const e=this.engine,counts=e.support.counts;
+      this.brineFront.length=this.nextBrineFront.length=0;
+      this.brineQueued.fill(0);
+      const fresh=counts[2]+counts[36]+counts[146];
+      if(!fresh||!counts[BRINE])return;
+      const scanBrine=counts[BRINE]<=fresh;
+      for(let i=0;i<e.cells.length;i++){
+        const id=e.cells[i];
+        if(scanBrine?id===BRINE:isFreshWater(id))this.noteBrineContact(i);
+      }
+    }
+    mixBrine() {
+      if(!this.brineFront.length)return;
+      const e=this.engine,batch=this.brineFront;
+      this.brineFront=this.nextBrineFront;this.nextBrineFront=batch;
+      // A gate may have closed or a parcel drifted after it was queued. Take
+      // the current contact boundary before any conversion in this tick.
+      let ready=0;
+      for(const i of batch){
+        if(isFreshWater(e.cells[i])&&this.touchesBrine(i))batch[ready++]=i;
+        else this.brineQueued[i]=0;
+      }
+      batch.length=ready;
+      for(const i of batch)e.convertToBrine(i);
+      for(const i of batch)this.brineQueued[i]=0;
+      batch.length=0;
+      if(ready)e.unlock('brine-mixing');
     }
 
     canSink(id, index) {
@@ -984,5 +1045,5 @@
       this.rafts.length = 0;
     }
   }
-  window.MatterFluids = { FluidSolver };
+  window.MatterFluids = { FluidSolver,isFreshWater,isAqueousWater };
 })();

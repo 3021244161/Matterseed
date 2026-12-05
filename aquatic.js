@@ -1,9 +1,9 @@
-/* Freshwater fish sample real brine and fresh water within swimming distance
-   of their gills. Exposure and recovery are game-time biological responses. */
+/* Salt exposure follows the water material at the fish's gill cell. A local
+   path search also finds reachable food and oil within swimming distance. */
 (() => {
   'use strict';
   const BRINE = 35;
-  const wet = (id) => id === 2 || id === BRINE || id === 36 || id === 146;
+  const wet = (id) => window.MatterSim.isAqueousWater(id);
   const edible = (id) => id === 39 || id === 120 || id === 121 || id === 122;
   const radius = 8;
   const scratch = new WeakMap();
@@ -13,15 +13,16 @@
     group: '生态',
     cost: 16,
     description:
-      '溪流里的小鱼会游动、摄食藻类与浮萍。盐溶入水后，持续偏高的盐度会损伤鱼体；返回淡水可逐渐恢复。离水太久会缺氧。',
+      '小鱼以藻类和浮萍为食。鱼鳃所在格变成盐水后，应激会逐步累积，持续接触会损伤鱼体。回到淡水可逐渐恢复，离水太久会缺氧。',
   };
   const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
 
   function sample(e, x, y, forage = false) {
     if (x < 0 || y < 0 || x >= e.width || y >= e.height || !Number.isInteger(x) || !Number.isInteger(y))
-      return { wet: false, salinity: 0, count: 0, brine: 0 };
+      return { wet: false, inBrine: false, salinity: 0, count: 0 };
     const start = y * e.width + x;
-    if (!wet(e.cells[start])) return { wet: false, salinity: 0, count: 0, brine: 0 };
+    if (!wet(e.cells[start])) return { wet: false, inBrine: false, salinity: 0, count: 0 };
+    const inBrine = e.cells[start] === BRINE;
     let q = scratch.get(e);
     if (!q) {
       const slots = 1 + 2 * radius * (radius + 1);
@@ -39,20 +40,17 @@
     }
     let head = 0,
       tail = 1,
-      brine = 0,
       oilAmount = 0,
       foodStep = -1,
       found = false;
     q.queue[0] = start;
     q.first[0] = -1;
     q.seen[start] = q.pass;
-    // Four-connected path distance is essential: water just beyond a sealed wall
-    // is not part of this sample, even if it touches the fish on screen.
+    // Food routes and oil exposure cannot sample through a sealed wall.
     for (let distance = 0; distance <= radius; distance++) {
       const end = tail;
       for (; head < end; head++) {
         const i = q.queue[head];
-        if (e.cells[i] === BRINE) brine++;
         oilAmount += e.oilResidue[i];
         if (forage && !found && edible(e.foliage?.plantAt(i))) {
           found = true;
@@ -81,14 +79,18 @@
     return {
       wet: true,
       oil: clamp(Math.round((oilAmount * 1.8) / tail), 0, 100),
-      salinity: Math.round((100 * brine) / tail),
+      inBrine,
+      salinity: inBrine ? 100 : 0, // Historical API and save field; future samples are categorical.
       count: tail,
-      brine,
       foodStep,
     };
   }
 
-  const spawn = (id) => ({ saltStress: 0, salinity: 0, airAccess: wet(id) ? 'gills' : 'stranded' });
+  const spawn = (id) => ({
+    saltStress: 0,
+    salinity: id === BRINE ? 100 : 0,
+    airAccess: wet(id) ? 'gills' : 'stranded',
+  });
   function canPlace(e, x, y) {
     if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= e.width || y >= e.height)
       return false;
@@ -136,15 +138,13 @@
       const nx = n % e.width,
         ny = Math.floor(n / e.width),
         nearOil = window.MatterPollution.exposure(e, nx, ny);
-      if (a.energy < 98 && habitat.salinity < 35 && oilHere < 20 && nearOil < 24 && n === habitat.foodStep)
+      const nextBrine = e.cells[n] === BRINE;
+      if (a.energy < 98 && !habitat.inBrine && !nextBrine && oilHere < 20 && nearOil < 24 && n === habitat.foodStep)
         score += 8;
-      if (habitat.salinity > 14 || oilHere > 10 || a.oilStress > 15) {
-        // Both gradients use only water reachable from the fish. A cleaner
-        // salt pocket need not be safer when it also contains an oil film.
+      if (nextBrine !== habitat.inBrine) score += nextBrine ? -32 : 32;
+      if (oilHere > 10 || a.oilStress > 15) {
         const neighbor = sample(e, nx, ny);
-        score +=
-          (habitat.salinity - neighbor.salinity) * 0.32 +
-          (oilHere - Math.max(nearOil, neighbor.oil || 0)) * 0.32;
+        score += (oilHere - Math.max(nearOil, neighbor.oil || 0)) * 0.32;
       } else if (nearOil > oilHere + 8) {
         score -= (nearOil - oilHere) * 0.32;
       }
@@ -222,13 +222,11 @@
     a.airAccess=habitat.wet?'gills':burial?.covered?'buried':'stranded';
     const dose = Math.max(oilContact, habitat.oil || 0, window.MatterPollution.exposure(e, a.x, a.y));
     const toxic = s.oilDamage(a, dose);
-    const temp = e.temperature[a.y * e.width + a.x],
-      concentrated = habitat.wet && habitat.salinity > 18;
-    if (concentrated) {
-      const dose = habitat.salinity >= 70 ? 3 : habitat.salinity >= 40 ? 2 : s.tick % 2;
-      a.saltStress = clamp(a.saltStress + dose, 0, 100);
+    const temp = e.temperature[a.y * e.width + a.x];
+    if (habitat.inBrine) {
+      a.saltStress = clamp(a.saltStress + 3, 0, 100);
     } else if (habitat.wet) {
-      a.saltStress = Math.max(0, a.saltStress - (habitat.salinity <= 8 ? 3 : 1));
+      a.saltStress = Math.max(0, a.saltStress - 3);
     }
     a.breath = clamp(a.breath + (habitat.wet ? 3 : -2), 0, 90);
     a.chill = clamp(a.chill + (temp < 1 ? (temp <= -12 ? 3 : 1) : -3), 0, 90);
@@ -238,7 +236,7 @@
     );
     const air = a.breath === 0 ? 2 : 0,
       cold = a.chill >= 65 && s.tick % 2 === 0 ? 2 : 0;
-    const salt = concentrated && a.saltStress >= 65 && s.tick % 2 === 0 ? (a.saltStress >= 90 ? 2 : 1) : 0;
+    const salt = habitat.inBrine && a.saltStress >= 65 && s.tick % 2 === 0 ? (a.saltStress >= 90 ? 2 : 1) : 0;
     const damage = heat + air + cold + salt + toxic;
     a.condition =
       heat || temp > 40
@@ -273,7 +271,7 @@
     if (
       !damage &&
       habitat.wet &&
-      a.salinity < 10 &&
+      !habitat.inBrine &&
       a.saltStress === 0 &&
       a.oilStress === 0 &&
       a.oilExposure < 8 &&
@@ -281,7 +279,10 @@
       s.tick % 36 === 0
     )
       a.health = Math.min(100, a.health + 1);
-    if (!habitat.wet && !burial?.covered) onLand(s, a);
+    if (!habitat.wet && !burial?.covered) {
+      onLand(s, a);
+      a.salinity = e.cells[a.y * e.width + a.x] === BRINE ? 100 : 0;
+    }
     if (!active) return true;
     a.age++;
     a.cooldown = Math.max(0, a.cooldown - e.rules.growth);
@@ -293,6 +294,7 @@
     if (habitat.wet) {
       feed(s, a);
       swim(s, a, habitat);
+      a.salinity = e.cells[a.y * e.width + a.x] === BRINE ? 100 : 0;
       breed(s, a);
     }
     return true;

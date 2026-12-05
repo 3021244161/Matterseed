@@ -70,22 +70,37 @@ test('a freshwater fish swims and eats real algae, while a stranded fish falls, 
   assert.equal(dry.s.agents.length, 0);
   assert.equal(dry.s.counters.airDeaths, 1);
 });
-test('one dissolved salt grain is diluted by a larger water volume and does not poison the fish', () => {
+test('one dissolved salt grain salinizes the connected tank and causes prolonged fish exposure', () => {
   const { e, s } = tank(35, 23),
     a = release(s, 16, 10),
     fresh = amount(e, WATER);
   e.paint(16, 5, 0, SALT);
-  advance(s, 12);
+  advance(s, 45);
   assert.ok(s.seen.has('dissolve'));
-  assert.equal(amount(e, BRINE), 1);
-  assert.equal(amount(e, WATER), fresh - 1);
-  assert.ok(fish.sample(e, 16, 12).salinity < 8);
-  advance(s, 340);
-  assert.ok(s.agents.includes(a));
-  assert.equal(a.saltStress, 0);
-  assert.equal(a.health, 100);
+  assert.equal(amount(e, BRINE), fresh);
+  assert.equal(amount(e, WATER), 0);
+  assert.ok(s.agents.includes(a) && a.saltStress > 0);
+  assert.equal(fish.sample(e, a.x, a.y).salinity, 100);
+  advance(s, 180);
+  assert.equal(s.counters.saltDeaths, 1);
 });
-test('a connected local salt sample stops at a sealed wall: fish in neighboring fresh and briny chambers have opposite outcomes', () => {
+test('the gill cell determines exposure even before adjacent fresh and saline water mix', () => {
+  const {e, s} = tank(12, 16, (x, y) => y >= 5 ? BRINE : 0);
+  const i = 9 * e.width + 6;
+  e.write(i, WATER);
+  assert.equal(fish.sample(e, 6, 9).inBrine, false);
+  assert.equal(fish.sample(e, 7, 9).inBrine, true);
+  const a = release(s, 6, 9);
+  const old = s.snapshot();
+  old.agents[0].salinity = 73;
+  s.restore(old);
+  assert.equal(s.agents[0].salinity, 73, 'paused historical diagnostics round trip');
+  assert.equal(s.agents[0].id, a.id);
+  s.advance();
+  assert.equal(s.agents[0].saltStress, 3);
+  assert.equal(s.agents[0].salinity, 100);
+});
+test('fish in fresh and saline chambers separated by a sealed wall have opposite outcomes', () => {
   const { e, s } = tank(31, 22, (x, y) => (x === 15 ? MASONRY : y >= 5 ? (x < 15 ? WATER : BRINE) : 0));
   assert.equal(fish.sample(e, 14, 12).salinity, 0);
   assert.equal(fish.sample(e, 16, 12).salinity, 100);

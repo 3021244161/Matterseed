@@ -279,7 +279,7 @@
       toast(
         species +
           '因' +
-          { heat: '高温', cold: '持续低温', air: '缺氧', salt: '持续高盐', oil: '油污暴露', buried:'掩埋' }[loss.cause] +
+          { heat: '高温', cold: '持续低温', air: '缺氧', salt: '持续接触盐水', oil: '油污暴露', buried:'掩埋' }[loss.cause] +
           '死亡',
       );
     }
@@ -493,6 +493,13 @@
       ['燃烧', fuelStatus],
     ];
     const site = pos.y * engine.width + pos.x;
+    if (s.properties.woody) {
+      const airSupply=MatterThermal.vented(engine,site) ? '连通外界' :
+        MatterThermal.fuelAir(engine,site) ? '局部气腔存气' : '缺氧';
+      dynamic.push(['燃烧面的供气',airSupply],
+        ['点燃温度',s.properties.ignitionPoint+' °C']);
+      if (!s.burning && engine.life[site]) dynamic.push(['剩余可燃时间',engine.life[site]+' 步']);
+    }
     const otherMelt=s.id===34&&(engine.life[site]===254||engine.life[site]===255);
     const meltOrigin=otherMelt?(engine.life[site]===255?32:24):null;
     if(s.id===33||s.id===34){
@@ -544,14 +551,19 @@
         ['头部覆土深度',inhabitant.burialDepth+' 格'],
         [
           '身体状态',
-          { normal: '正常', heat: '受热', cold: '受冻', air: '缺氧', salt: '持续高盐', oil: '油污暴露', buried:'掩埋' }[
+          { normal: '正常', heat: '受热', cold: '受冻', air: '缺氧', salt: '盐水应激', oil: '油污暴露', buried:'掩埋' }[
             inhabitant.condition
           ],
         ],
       );
     }
-    if (inhabitant?.type === 'fish')
-      dynamic.push(['局部盐水占比', inhabitant.salinity + '%'], ['盐度胁迫', inhabitant.saltStress + '%']);
+    if (inhabitant?.type === 'fish') {
+      const water = engine.sample(inhabitant.x, inhabitant.y);
+      const inBrine = water === 35, inFresh = MatterSim.isFreshWater(water);
+      const type = inBrine ? '盐水' : inFresh ? '淡水' : '离水';
+      const contact = inBrine ? '接触盐水' : inFresh && inhabitant.saltStress > 0 ? '淡水恢复中' : '未接触盐水';
+      dynamic.push(['鱼鳃所在水体',type], ['盐水应激',inhabitant.saltStress+' / 100 · '+contact]);
+    }
     if (inhabitant && inhabitant.type !== 'fish') {
       const load = session.occupants.measure(inhabitant);
       dynamic.push(
@@ -1079,7 +1091,7 @@
   }
   function help() {
     showDialog(
-      '操作指南 · 1.3.3',
+      '操作指南 · 1.3.4',
       '<p>选择右侧的元素，在世界中按住并拖动。挖开河岸、为种子浇水，或从下方的探索实验开始。</p>' +
         [
           ['绘制或放置', '鼠标左键 / 触摸'],

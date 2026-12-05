@@ -128,6 +128,7 @@
         ignitionPoint: !fuel ? 32000 : oil ? 235 : wood ? 230 : has([29, 30, 44], id) ? 325 : 195,
         flammability: !fuel ? 0 : oil ? 0.96 : wood ? 0.68 : has([29, 30, 44], id) ? 0.5 : 0.78,
         forestFuel: wood || (plant && !soil),
+        woody: wood,
         conductivity: metal
           ? id === 32
             ? 1
@@ -298,7 +299,7 @@
         for (const j of [up, below, left, right]) {
           if (j < 0 || j >= cells.length) continue;
           const nid = cells[j];
-          if (nid === 2 || nid === 35 || nid === 36) {
+          if (window.MatterSim.isAqueousWater(nid)) {
             wet = 100;
             attack = Math.max(attack, props[nid].corrosivity);
           } else if (nid !== 0 && props[nid].porosity) wet = Math.max(wet, moisture[j] - 12);

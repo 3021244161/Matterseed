@@ -70,32 +70,51 @@ class ForestAshUI(unittest.TestCase):
         self.stroke(175,tray,219,tray)
         self.stroke(175,tray,175,tray-4)
         self.stroke(219,tray,219,tray-4)
+        # Mask the top arm of the brush while loading the fuel. The floor
+        # masks the bottom arm. After removing the mask each wood cell has
+        # its own exposed upper face, even when its neighbour turns to ash.
+        self.stroke(179,tray-4,215,tray-4)
         self.material(5,1)
-        # Six separate five-pixel brush dabs. Air between the dabs exposes
-        # their surfaces; the noncombustible tray retains the falling ash.
-        for x in range(181,207,5):self.ui.point(x,tray-3)
+        for x in range(181,212,6):
+            self.ui.point(x,tray-2)
+            self.ui.point(x+2,tray-2)
+        self.ui.click('[data-tool="erase"]');self.stroke(179,tray-4,215,tray-4)
+        self.ui.click('[data-tool="brush"]')
         start=self.state()
         self.assertEqual((start['wood'],start['ash'],start['ember'],start['fire']),(30,0,0,0))
+        sites=[i for i,id in enumerate(start['cells']) if id==5]
+        self.assertTrue(all(i//416==tray-2 and start['cells'][i-416]==0 and start['cells'][i+416]==201
+                            for i in sites))
+        baseline=os.environ.get('MATTERSEED_ASH_132_BASELINE')=='1'
+        version=self.pg.locator('meta[name="application-version"]').get_attribute('content')
+        if baseline:self.assertEqual(version,'1.3.2')
+
+        def check_residue(sample):
+            retired=start['wood']-sample['wood']-sample['ember']
+            self.assertEqual(sample['ash'],retired if baseline else retired//5)
+
         self.material(6,4)
-        for _ in range(3):self.stroke(181,tray-5,206,tray-5)
+        for _ in range(3):self.stroke(180,tray-4,214,tray-4)
         self.steps(12)
         lit=self.state()
         self.assertGreater(lit['fire'],0)
         self.assertGreater(lit['burningWood'],0,'heat must come from a real brush igniting the timber')
+        check_residue(lit)
         self.steps(100)
         middle=self.state()
         self.assertLess(middle['wood'],start['wood'])
         self.assertGreater(middle['ember']+middle['ash'],0,'observe the intermediary char/ash stage')
+        check_residue(middle)
         final=middle
         for _ in range(5):
             if final['wood']==0 and final['ember']==0 and final['burningWood']==0:break
+            if final['wood']>final['burningWood']:
+                self.stroke(180,tray-4,214,tray-4)
             self.steps(70)
             final=self.state()
+            check_residue(final)
         self.assertEqual((final['wood'],final['ember'],final['burningWood']),(0,0,0))
         self.assertIn('char',final['discoveries'])
-        version=self.pg.locator('meta[name="application-version"]').get_attribute('content')
-        baseline=os.environ.get('MATTERSEED_ASH_132_BASELINE')=='1'
-        if baseline:self.assertEqual(version,'1.3.2')
         expected=start['wood'] if baseline else start['wood']//5
         self.assertEqual(final['ash'],expected)
         ashes=[(i%416,i//416) for i,id in enumerate(final['cells']) if id==16]

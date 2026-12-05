@@ -46,6 +46,94 @@
   const metal = (id) => id === METAL || id === IRON || id === COPPER;
   const liquidWater = (id) => id === WATER || id === SPRING || id === BRINE || id === 146;
   const flameContact = (id) => id === AIR || id === FIRE || id === SMOKE;
+  const admitsAir = id => flameContact(id) || window.MatterFoliage.isLeaf(id);
+  function invalidateAir(e) {
+    const s=worlds.get(e);
+    if (s?.air) s.airDirty=true;
+  }
+  const outsideAir = -2, noAir = -1;
+  function airSource(e,i) {
+    if (i < e.width) return outsideAir;
+    const s=worlds.get(e);
+    if (!s.air) {
+      s.air=new window.MatterRespiration.Respiration(e,(world,j)=>admitsAir(world.cells[j]));
+      s.airDirty=false;
+    } else if ((!s.heatPass && s.airDirty) || s.airTick!==e.tick) {
+      s.air.begin();
+      s.airDirty=false;
+    }
+    s.airTick=e.tick;
+    let pocket = noAir;
+    for(let dir=0;dir<4;dir++){
+      const n=e.neighbor(i,dir);
+      if(n<0 || !admitsAir(e.cells[n]))continue;
+      if(s.air.region(n).open)return outsideAir;
+      if(pocket===noAir && e.cells[n]===AIR)pocket=n;
+      if(pocket===noAir && flameContact(e.cells[n])){
+        for(let d=0;d<4;d++){
+          const j=e.neighbor(n,d);
+          if(j>=0 && j!==i && e.cells[j]===AIR){pocket=j;break;}
+        }
+      }
+    }
+    return pocket;
+  }
+  const fuelAir = (e,i) => airSource(e,i)!==noAir;
+  const vented = (e,i) => airSource(e,i)===outsideAir;
+  function spendFuelAir(e,i) {
+    const source=airSource(e,i);
+    if(source>=0){
+      // In an enclosed pocket the existing gas is consumed locally. Its
+      // replacement is exhaust, so a flame cannot manufacture its next breath.
+      const temperature=e.temperature[source];
+      change(e,source,SMOKE,temperature);
+    }
+    return source!==noAir;
+  }
+  function stopBurning(e,i) {
+    // On unlit wood the particle's state byte holds its remaining burn time.
+    // It already travels with the log and is included in saves and undo.
+    if (property(e,i).woody && e.burning[i]) e.life[i]=e.burning[i];
+    e.burning[i]=0;
+    e.lightDirty[i%e.width]=1;
+    e.frameDirty=true;
+  }
+  function canBurn(e,i,temp,lit) {
+    const p=property(e,i), id=e.cells[i];
+    // Once lit, fuel can sustain a cooler flame and tolerate a wetter surface
+    // than at ignition. Surface air is required throughout a wood burn.
+    if (!p.flammability || temp < (lit ? 90 : p.ignitionPoint) || e.moisture[i] > (lit ? 65 : 12)) return false;
+    if (p.woody) return fuelAir(e,i);
+    if (id===OIL) return adjacent(e,i,flameContact);
+    return lit || adjacent(e,i,(kind,n)=>flameContact(kind) || e.burning[n]>0);
+  }
+  function checkAirAt(e,s,i) {
+    const id=e.cells[i];
+    if (e.burning[i] && property(e,i).woody) {
+      s.sawFlame=true;
+      if (!canBurn(e,i,e.temperature[i],true)) stopBurning(e,i);
+    } else if (id===EMBER) {
+      s.sawFlame=true;
+      if (!fuelAir(e,i)) change(e,i,e.emberResidue(i),e.temperature[i]);
+    } else if (id===FIRE) {
+      s.sawFlame=true;
+      if (adjacent(e,i,liquidWater) && !fuelAir(e,i)) change(e,i,SMOKE,e.temperature[i]);
+    }
+  }
+  function beginAirPass(e,s) {
+    if(s.air && (s.airDirty || s.airTick!==e.tick))s.air.begin();
+    s.airTick=e.tick;s.airDirty=false;s.heatPass=true;
+  }
+  function afterTransport(e) {
+    const s=worlds.get(e);
+    if(!s.sawFlame || !s.airDirty)return;
+    // A moving log or the water around it may have closed the last air
+    // passage after the heat calculation. Resolve the state for this frame.
+    beginAirPass(e,s);
+    for(let tileId=0;tileId<s.queued.length;tileId++)
+      if(s.queued[tileId])onTile(e,s,tileId,i=>checkAirAt(e,s,i));
+    s.heatPass=false;
+  }
   // The reserve is stored in the existing per-particle life byte while frozen.
   // Dense glacier ice needs more input than a snowflake or partly melted slush.
   const latent = { 10: 198, 17: 48, 143: 32, 144: 45, 147: 86, 148: 18, 149: 222 };
@@ -255,7 +343,7 @@
       } else if (heat < 0 && e.life[i])
         e.life[i] = Math.max(0, e.life[i] - Math.max(1, Math.floor(-heat / 4)));
     }
-    if (e.burning[i]) {
+    if (e.burning[i] && !p.woody) {
       const above = e.neighbor(i, 2);
       if (above >= 0 && liquidWater(e.cells[above])) {
         e.burning[i] = 0;
@@ -348,18 +436,10 @@
       return;
     }
     if (e.burning[i]) {
-      if (e.moisture[i] > 65 || t < 90 || (id === OIL && !adjacent(e, i, flameContact))) {
-        e.burning[i] = 0;
-        return;
-      }
+      if (!canBurn(e,i,t,true)) stopBurning(e,i);
       return;
     }
-    if (
-      p.flammability > 0 &&
-      e.moisture[i] < 13 &&
-      t >= p.ignitionPoint &&
-      adjacent(e, i, (kind, n) => flameContact(kind) || (id !== OIL && e.burning[n] > 0))
-    ) {
+    if (canBurn(e,i,t,false)) {
       e.burning[i] =
         id === OIL
           ? oilFuel
@@ -368,18 +448,24 @@
             : id === COAL || id === CHARCOAL
               ? 108
               : Math.round(29 / p.flammability);
+      if (p.woody && e.life[i]) {
+        e.burning[i]=e.life[i];
+        e.life[i]=0;
+      }
       // The particle remains fuel until its reserve is exhausted.
       if (id === OIL) e.unlock('oilfire');
+      if(p.woody){worlds.get(e).sawFlame=true;spendFuelAir(e,i);}
       e.recordPhase('ignition',i,id);
       emitAbove(e, i, FIRE);
     }
   }
   function consume(e, i) {
     const id = e.cells[i];
+    if(property(e,i).woody && !spendFuelAir(e,i)){stopBurning(e,i);return;}
     if (--e.burning[i] === 0) {
       if (id === WOOD) change(e, i, EMBER, 510, 'char');
       else if (id === COAL || id === CHARCOAL) change(e, i, EMBER, 590, 'coalbed');
-      else if (property(e,i).forestFuel) change(e,i,e.forestResidue(),145);
+      else if (property(e,i).forestFuel) change(e,i,e.forestResidue() || SMOKE,145);
       else change(e, i, id === OIL ? SMOKE : ASH, id === OIL ? 112 : 145);
       return;
     }
@@ -407,6 +493,27 @@
     s.delta[n] += gap * rate * ((2 * a.heatCapacity) / capSum);
     s.apply[tile(e, s, n)] = 1;
   }
+  // A brush edge is stepped: two exposed faces can look into the same gas
+  // cell without sharing a solid face. Exchange heat across that open cell.
+  // Energy comes from the burning parcel; the destination still has to dry
+  // out, reach ignition temperature and have its own air supply.
+  function radiateAcrossGas(e, s, i, t) {
+    const sourceCapacity = property(e, i).heatCapacity;
+    for (let d = 0; d < 4; d++) {
+      const pore = e.neighbor(i, d);
+      if (pore < 0 || !flameContact(e.cells[pore])) continue;
+      for (let k = 0; k < 4; k++) {
+        const target = e.neighbor(pore, k);
+        if (target < 0 || target === i || e.burning[target]) continue;
+        const fuel = property(e, target);
+        if (!fuel.woody || e.temperature[target] >= t) continue;
+        const energy = (t - e.temperature[target]) * 0.10;
+        s.delta[i] -= energy / sourceCapacity;
+        s.delta[target] += energy / fuel.heatCapacity;
+        s.apply[tile(e, s, target)] = 1;
+      }
+    }
+  }
   function step(e) {
     const s = worlds.get(e);
     if (!s) return;
@@ -418,12 +525,19 @@
     s.queued.fill(0);
     s.apply.set(queue);
     s.count = 0;
+    s.sawFlame=false;
+    beginAirPass(e,s);
+    // Check the burning surface before assigning flame heat or consuming
+    // fuel. Old saves can contain entire ignited solids without any air face.
+    for(let tileId=0;tileId<queue.length;tileId++)
+      if(queue[tileId])onTile(e,s,tileId,i=>checkAirAt(e,s,i));
     for (let tileId = 0; tileId < queue.length; tileId++)
       if (queue[tileId])
         onTile(e, s, tileId, (i) => {
           if (!live(e, s, i)) return;
           const t = flameTemperature(e, i),
             p = property(e, i);
+          if (e.burning[i]) radiateAcrossGas(e, s, i, t);
           for (let d = 0; d < 4; d++) {
             const n = e.neighbor(i, d);
             if (n >= 0) exchange(e, s, i, n, t, p);
@@ -471,6 +585,7 @@
               ((id===IRON||id===MOLTEN)&&ironEmission(base)!==ironEmission(e.temperature[i]))) e.lightDirty[i % e.width] = 1;
           if (live(e, s, i)) mark(e, s, i);
         });
+    s.heatPass=false;
     e.frameDirty = true;
   }
   function apply(e, i, heat) {
@@ -487,7 +602,7 @@
       return;
     }
     if (!heat && e.burning[i]) {
-      e.burning[i] = 0;
+      stopBurning(e,i);
       target = Math.min(55, target);
     }
     phase(e, i, target);
@@ -497,6 +612,7 @@
   }
   function exposeFlame(e, i) {
     if (!property(e, i).flammability) return;
+    if (property(e,i).woody && !fuelAir(e,i)) return;
     // A painted flame supplies heat to this surface; it cannot relabel an
     // entire brushful of ambient fuel as fire in a single input event.
     phase(e, i, e.temperature[i] + Math.round(125 / Math.sqrt(property(e, i).heatCapacity)));
@@ -519,5 +635,5 @@
           id === PEAT),
     );
   }
-  window.MatterThermal = { step, touch, rebuild, apply, exposeFlame, flameOnIron, ironColor, ironEmission, ironState, cling, oilFuel };
+  window.MatterThermal = { step, touch, rebuild, apply, exposeFlame, flameOnIron, ironColor, ironEmission, ironState, cling, oilFuel, fuelAir, vented, spendFuelAir, invalidateAir, afterTransport };
 })();

@@ -10,8 +10,9 @@
       (engine.materialProperties[id].transport === 'gas' && id !== 6 && id !== 12 && id !== 20);
   }
   class Respiration {
-    constructor(engine) {
+    constructor(engine, permeable = breathable) {
       this.engine = engine;
+      this.permeable = permeable;
       this.debt = new Map();
       this.seen = new Uint32Array(engine.cells.length);
       this.queue = new Int32Array(engine.cells.length);
@@ -27,7 +28,7 @@
       const e = this.engine, x = site % e.width;
       if (this.airHeight[x] < 0) {
         let y = 0;
-        while (y < e.height && breathable(e, y * e.width + x)) y++;
+        while (y < e.height && this.permeable(e, y * e.width + x)) y++;
         this.airHeight[x] = y;
       }
       return site < this.airHeight[x] * e.width;
@@ -57,7 +58,7 @@
         if (available < 0 && this.debt.get(site) !== capacity) available = site;
         for (let direction = 0; direction < 4; direction++) {
           const neighbor = e.neighbor(site, direction);
-          if (neighbor < 0 || this.seen[neighbor] === this.pass || !breathable(e, neighbor)) continue;
+          if (neighbor < 0 || this.seen[neighbor] === this.pass || !this.permeable(e, neighbor)) continue;
           this.seen[neighbor] = this.pass;
           queue[tail++] = neighbor;
         }

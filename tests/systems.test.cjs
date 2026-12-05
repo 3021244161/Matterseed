@@ -78,6 +78,19 @@ test('an actual connected circuit conveys material and heat; removing the relay 
   assert.equal(sys.counters.pumped,1);assert.equal(sys.progress().find(p=>p.metric==='pumped').value,1);
 });
 
+test('a powered pump carries saline water without filtering it into fresh water',()=>{
+  const {sys,engine}=blank('challenge');
+  engine.rules.gravity=0;
+  sys.place('generator',4,12);sys.place('wire',15,12);sys.place('pump',25,12);
+  const from=13*engine.width+22,out=10*engine.width+29;
+  engine.write(from,35);engine.temperature[from]=61;
+  sys.powerDevices();
+  assert.equal(sys.counters.pumped,1);
+  assert.equal(engine.cells[from],0);
+  assert.equal(engine.cells[out],35);
+  assert.equal(engine.temperature[out],61);
+});
+
 test('laboratory completion follows actual engine reactions',()=>{
   const world=blank('lab'),{sys,engine}=world;
   engine.rules.gravity=0;

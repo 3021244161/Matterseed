@@ -104,6 +104,7 @@ test('underwater insertion moves tagged hot water and brine through real neighbo
   );
   const colors = [0xff432111, 0xff432112],
     start = [185 * WIDTH + 31, 184 * WIDTH + 31];
+  e.write(start[1],35);
   for (let k = 0; k < 2; k++) {
     e.colors[start[k]] = colors[k];
     e.temperature[start[k]] = 70 + k;
@@ -176,7 +177,9 @@ test('fire on a two-bank wood, oil and soil bridge reaches successive sections o
       [320, 328],
       [15, 36],
     ];
-    for (let step = 1; step <= 210; step++) {
+    // Soil islands on the deck interrupt the exposed oil. Give the wood
+    // fire time to advance around them before checking the far segment.
+    for (let step = 1; step <= 800; step++) {
       if (mode !== 'unlit' && step <= 25 && step % 3 === 1) e.paint(385, 144, 4, FIRE);
       e.step();
       for (let j = 0; j < bands.length; j++) {

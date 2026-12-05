@@ -38,6 +38,12 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
         pass
 
 
+class BrowserAssetServer(http.server.ThreadingHTTPServer):
+    # Each fresh browser context loads the full script set in parallel.
+    # Keep loopback connections queued while Windows starts the handler threads.
+    request_queue_size = 64
+
+
 def occupied_records(snapshot):
     """Material, three pigment channels, lifetime and activity bits by occupied index."""
     data=base64.b64decode(snapshot["data"],validate=True)
@@ -77,7 +83,7 @@ class BrowserAcceptance(unittest.TestCase):
                     executable = path
                     break
         cls.browser = cls.playwright.chromium.launch(executable_path=executable, headless=True)
-        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(QuietHandler, directory=str(ROOT)))
+        cls.server = BrowserAssetServer(("127.0.0.1", 0), functools.partial(QuietHandler, directory=str(ROOT)))
         cls.worker = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.worker.start()
         cls.url = f"http://127.0.0.1:{cls.server.server_port}/index.html"

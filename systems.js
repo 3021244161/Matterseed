@@ -274,7 +274,7 @@
             if(i>=0)window.MatterPhysics.energize(this.engine,i);
           }
         }else if(d.type==='pump'){
-          const src=this.nearest(d.x,d.y,7,(id,x)=>x<=d.x&&water.has(id));
+          const src=this.nearest(d.x,d.y,7,(id,x)=>x<=d.x&&window.MatterSim.isAqueousWater(id));
           if(!src)continue;
           const out=[[4,-2],[4,-1],[5,-2],[5,-1],[4,0]].map(([x,y])=>[d.x+x,d.y+y]).find(([x,y])=>this.free(x,y));
           if(out){this.engine.swap(src[1]*this.width+src[0],out[1]*this.width+out[0]);this.engine.hasWork=true;this.counters.pumped++;}

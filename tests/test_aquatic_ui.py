@@ -48,7 +48,7 @@ class AquaticUI(unittest.TestCase):
         return result
 
     def test_freshwater_fish_brine_recovery_and_exposed_seed_branch(self):
-        self.ui.new(name='盐度对照池')
+        self.ui.new(name='淡水与盐水对照池')
         self.material(harness.construction_material(self.pg), 1)
         self.wall(177)
         self.wall(197)
@@ -71,37 +71,42 @@ class AquaticUI(unittest.TestCase):
         swimmer = first['systems']['agents'][0]
         self.ui.click('[data-tool="probe"]')
         self.ui.point(swimmer['x'],swimmer['y'])
-        expect(self.pg.locator('#dialog-content')).to_contain_text('局部盐水占比')
-        expect(self.pg.locator('#dialog-content')).to_contain_text('盐度胁迫')
+        probe=self.pg.locator('#dialog-content')
+        expect(probe.locator('.probe-stat').filter(has_text='鱼鳃所在水体')).to_contain_text('淡水')
+        stress_value=probe.locator('.probe-stat:has(span:text-is("盐水应激")) strong')
+        expect(stress_value).to_contain_text('0 / 100')
         self.ui.click('#dialog-close')
         self.material(13, 1)
         self.ui.point(187, 214)
-        self.steps(36)
-        diluted = self.checkpoint()
-        fish = diluted['systems']['agents'][0]
-        self.assertIn('dissolve', diluted['discoveries'])
-        self.assertIn(35, harness.decode_cells(diluted['engine']))
-        self.assertEqual((fish['health'], fish['saltStress']), (100,0))
-        self.material(13, 3)
-        for _ in range(4):
-            self.ui.point(187, 214)
-            self.steps(15)
-        self.steps(15)
+        self.steps(50)
         exposed = self.checkpoint()
         self.assertEqual(exposed['version'], 4)
         fish = exposed['systems']['agents'][0]
+        pool=harness.decode_cells(exposed['engine'])
+        self.assertIn('dissolve', exposed['discoveries'])
+        self.assertEqual(pool.count(35),cells.count(2))
+        self.assertNotIn(2,pool)
         self.assertGreater(fish['saltStress'], 25)
-        self.assertGreater(fish['salinity'], 25)
+        self.assertEqual(fish['salinity'], 100)
         self.assertGreater(fish['health'], 0)
         self.assertEqual(exposed['systems']['counters']['saltDeaths'], 0)
+        self.ui.click('[data-tool="probe"]')
+        self.ui.point(fish['x'],fish['y'])
+        expect(probe.locator('.probe-stat').filter(has_text='鱼鳃所在水体')).to_contain_text('盐水')
+        expect(stress_value).to_contain_text('接触盐水')
+        self.ui.click('#dialog-close')
         self.ui.click('#save-world')
         expect(self.pg.locator('#toast')).to_contain_text('已保存')
 
-        # A wide eraser drains the pond. Its center is kept away from the fish,
-        # which remains in the world while the player refills it with fresh water.
+        # Remove all brine through the material-only eraser before refilling;
+        # any surviving saline parcel would salinize the new water again.
         self.ui.click('[data-tool="erase"]')
+        self.pg.select_option('#erase-layer','matter')
         self.pg.locator('#brush-size').fill('20')
-        self.ui.point(195 if fish['x']<187 else 179, 225)
+        self.ui.point(187,225)
+        drained=self.checkpoint()
+        self.assertNotIn(35,harness.decode_cells(drained['engine']))
+        self.assertEqual(drained['systems']['agents'][0]['id'],fish['id'])
         self.material(harness.construction_material(self.pg), 1)
         self.wall(177)
         self.wall(197)
@@ -117,15 +122,26 @@ class AquaticUI(unittest.TestCase):
         self.assertEqual(restored['systems']['counters']['saltDeaths'],0)
         self.assertGreaterEqual(recovered['health'],fish['health'])
 
+        # The old save layout may contain a last-sampled salinity between 0 and
+        # 100. Its paused probe must read the saved gill cell, not that number.
+        fish['salinity']=37
+        exposed.pop('checksum',None)
+        with self.pg.expect_download() as legacy_file:
+            self.pg.evaluate('(s)=>MatterSeeds.download(s)',exposed)
         self.ui.navigate('worlds')
-        self.pg.set_input_files('#import-file', {'name':'fish-pond-1.2.matterseed.json',
-            'mimeType':'application/json','buffer':json.dumps(exposed).encode()})
+        self.pg.set_input_files('#import-file',str(legacy_file.value.path()))
         expect(self.pg.locator('.world-card')).to_have_count(2)
         self.ui.click('[data-save-action="load"]')
         self.ui.click('#confirm-load')
         loaded = self.checkpoint()
         self.assertEqual(loaded['systems']['agents'],exposed['systems']['agents'])
         self.assertEqual(loaded['engine'],exposed['engine'])
+        self.ui.click('[data-tool="probe"]');self.ui.point(fish['x'],fish['y'])
+        expect(probe.locator('.probe-stat').filter(has_text='鱼鳃所在水体').locator('strong')).to_have_text('盐水')
+        expect(probe).not_to_contain_text('局部盐水占比')
+        self.ui.click('#dialog-close')
+        self.steps(1)
+        self.assertEqual(self.checkpoint()['systems']['agents'][0]['salinity'],100)
         self.steps(260)
         dead = self.checkpoint()
         self.assertEqual(dead['systems']['agents'],[])

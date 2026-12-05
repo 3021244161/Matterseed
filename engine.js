@@ -9,6 +9,7 @@
     require('./physics.js');
     require('./botany.js');
     require('./thermal.js');
+    require('./respiration.js');
     require('./fluids.js');
     require('./support.js');
     require('./displacement.js');
@@ -64,7 +65,7 @@
     ['铜', 'Copper', '地质', '固体', '红色的导热金属。用它把热量从火边传到远处的冰块。', 'c68966 d89c77 b47a5d a26349'],
     ['铁', 'Iron', '地质', '固体', '普通火能使铁表面红热。持续用加热笔或通电的电热炉供热，铁在 1538°C 吸热熔化。盐水会使铁生锈。', '8d98a5 adb4bb 75818d 626f7d'],
     ['熔融金属', 'Molten iron', '液体', '液体', '直接放置的是铁水，可在模槽中放热凝固为铁。由铜或通用金属熔出的液滴会保留原材质。', 'ffc77e ffe1a1 f6ae67 ef8f52'],
-    ['盐水', 'Brine', '液体', '液体', '溶有盐分的水比淡水更重。用热量蒸干它，可重新收集盐。', '669dbd 78adc7 5691b6 4985aa'],
+    ['盐水', 'Brine', '液体', '液体', '接触盐水的清水、矿泉水和露珠会逐层变成盐水。加热盐水可重新收集盐。', '669dbd 78adc7 5691b6 4985aa'],
     ['矿泉水', 'Mineral water', '液体', '液体', '流经石灰岩的清水，在晶体旁能沉淀出新的矿物。', '72bfb6 88cec0 67b4b0 589f9f'],
     ['肥土', 'Loam', '生命', '颗粒', '湿润堆肥形成的肥沃土粒会沿坡落下。种子落在土层上可以生根、开花。', '715a41 896d49 624e3c 594938'],
     ['花', 'Flower', '生命', '固体', '绘制时播下花种。把它播在湿润的肥土表面，等幼株生根、长叶、开花，再浇水结籽。', 'e69cb1 f1bbbe d883a0 c9718e'],
@@ -130,6 +131,7 @@
     ['mineralize', '矿泉出露', [LIMESTONE, WATER], SPRING, '让水贴着石灰岩流动，溶入细微的矿物。'],
     ['filter', '木炭过滤', [CHARCOAL, SPRING], WATER, '让矿泉水通过木炭层，滤出清水。'],
     ['dissolve', '盐晶溶解', [SALT, WATER], BRINE, '将盐投入水中，观察淡水变为盐水。'],
+    ['brine-mixing','咸淡水混合',[BRINE,WATER],BRINE,'使盐水与淡水共边，连通的清水、矿泉水或露珠将从接触面逐层转为盐水。'],
     ['saltpan', '盐田结晶', [BRINE, FIRE], SALT, '加热盐水，蒸发水分后重新取得盐晶。'],
     ['oxidize', '盐水锈蚀', [IRON, BRINE], RUST, '用盐水浸润铁块，使铁表面逐步锈蚀。'],
     ['smelt', '矿砂熔融', [RUST, LAVA], MOLTEN, '将锈屑投入熔岩，加热成明亮的金属液。'],
@@ -312,6 +314,7 @@
       this.support = new window.MatterSupport.Solver(this,motion,looseMinerals);
       this.support.wakeSoil();
       this.support.wakeMinerals();
+      this.fluids.rebuildBrineFront();
       this.geology = new window.MatterGeology.Solver(this);
       this.oilWeathered=0;
       this.pollution=new window.MatterPollution.Field(this);
@@ -350,9 +353,25 @@
     }
 
     wake(i) {
+      window.MatterThermal.invalidateAir(this);
+      this.fluids.noteBrineContact(i);
       for (let dir = 0; dir < 4; dir++) {
         const n = this.neighbor(i, dir);
         if (n >= 0 && this.cells[n]) this.active[n] = 1;
+      }
+    }
+
+    convertToBrine(i) {
+      // Salinization relabels this same parcel. Its absorbed oil, heat,
+      // impulse, canopy, provenance and other carried fields travel with it.
+      const old=this.cells[i],color=this.colors[i],from=palettes[old][0],to=palettes[BRINE][0];
+      const tintChannel=shift=>Math.max(0,Math.min(255,((color>>>shift)&255)+((to>>>shift)&255)-((from>>>shift)&255)));
+      this.cells[i]=BRINE;this.colors[i]=pack(tintChannel(0),tintChannel(8),tintChannel(16));
+      this.support.changed(i,old,BRINE);this.frameDirty=true;
+      if(this.rules.gravity){
+        this.active[i]=1;this.hasWork=true;this.wake(i);
+      }else{
+        this.fluids.noteBrineContact(i);
       }
     }
 
@@ -417,7 +436,7 @@
     }
 
     emberResidue(i) {
-      return this.organicOrigin[i] === 1 ? this.forestResidue() : ASH;
+      return this.organicOrigin[i] === 1 ? (this.forestResidue() || SMOKE) : ASH;
     }
 
     sample(x, y) {
@@ -483,6 +502,7 @@
           if (physics.energize(this,i)) { changed++; this.frameDirty=true; }
         } else if (tool === 'brush') {
           if (current === AIR || this.foliage.accepts(i,id) || (isGas(current) && current !== id)) {
+            if (id===FIRE && !window.MatterThermal.fuelAir(this,i)) continue;
             if (!window.MatterBotany.paint(this,i,id)) this.write(i,id);
           }
           else if (id===FIRE && current===IRON)window.MatterThermal.flameOnIron(this,i);
@@ -583,8 +603,9 @@
         return;
       }
       if (id === SPORE_DUST && this.life[i] <= 1) { this.write(i, SPORE); return; }
-      if (id !== STEAM && (this.life[i] === 0 || (i < this.width && this.random() < .2))) {
-        const result = id === FIRE && this.random() < .22 ? SMOKE : id === SPORE_DUST ? SPORE : AIR;
+      if (id !== STEAM && (this.life[i] === 0 || (i < this.width && this.random() < .2)) &&
+          (id!==SMOKE || window.MatterThermal.vented(this,i))) {
+        const result = id === FIRE && (!window.MatterThermal.vented(this,i) || this.random() < .22) ? SMOKE : id === SPORE_DUST ? SPORE : AIR;
         this.write(i, result);
         return;
       }
@@ -618,8 +639,12 @@
       if (id === EMBER) {
         if (!this.life[i]) this.write(i, this.emberResidue(i));
         else {
+          if (!window.MatterThermal.spendFuelAir(this,i)) {
+            this.write(i,this.emberResidue(i));
+            return;
+          }
           this.life[i]--;
-          if (this.random() < .025) this.vapor(i, FIRE);
+          if (this.random() < .025 && window.MatterThermal.fuelAir(this,i)) this.vapor(i, FIRE);
           if(this.rules.gravity && (this.rules.gravity!==.5 || !(this.tick%2)))this.flow(i,id,side);
         }
         return;
@@ -650,7 +675,7 @@
           const x = intake.x + (n + this.tick) % 13 - 6;
           if (x < 0 || x >= w) continue;
           const from = (intake.y + dy) * w + x;
-          if (this.cells[from] === WATER) {
+          if (window.MatterSim.isAqueousWater(this.cells[from])) {
             this.swap(from, target);
             this.hasWork = true;
             return;
@@ -662,6 +687,7 @@
     step() {
       this.tick = (this.tick + 1) >>> 0;
       this.discovered.clear();
+      this.fluids.mixBrine();
       physics.step(this);
       window.MatterThermal.step(this);
       this.foliage.step();
@@ -684,7 +710,7 @@
           if (!this.cells[x]) this.write(x, precipitation);
         }
       }
-      if (!this.hasWork) { this.feedSpring(); return; }
+      if (!this.hasWork) { this.feedSpring(); window.MatterThermal.afterTransport(this); return; }
       this.hasWork = false;
       for (let y = this.height - 1; y >= 0; y--) {
         const row = y * this.width;
@@ -702,6 +728,7 @@
       // continuous sheet instead of emitting only on alternate frames.
       this.fluids.settle();
       this.feedSpring();
+      window.MatterThermal.afterTransport(this);
     }
 
     render() {
@@ -881,6 +908,7 @@
       physics.rebuild(this);
       window.MatterThermal.rebuild(this);
       this.support.rebuild();
+      this.fluids.rebuildBrineFront();
       if(snapshot.version<4)this.support.wakeSoil();
       if(snapshot.rockMotion!==1)this.support.wakeMinerals();
       this.geology.rebuild();
@@ -889,5 +917,6 @@
     }
   }
 
-  window.MatterSim = {Engine, elements, recipes, materialProperties};
+  window.MatterSim = {Engine, elements, recipes, materialProperties,
+    isFreshWater:window.MatterFluids.isFreshWater,isAqueousWater:window.MatterFluids.isAqueousWater};
 })();
