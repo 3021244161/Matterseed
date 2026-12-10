@@ -69,6 +69,7 @@ function willow(e) {
   return { count, left, right, top, bottom, width: right - left + 1, height: bottom - top + 1, maxColumn, submerged };
 }
 function scatter(e, x, y, radius, pulses, spacing, wait) {
+  e.rules.growth=0; // Measure loose grains even when they reach an actual planting bed.
   let placed = 0,absorbed=0;
   const oldReact=e.react;
   // Changing advection can bring a real water parcel to a slumping bank.

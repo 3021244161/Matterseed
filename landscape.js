@@ -44,13 +44,15 @@
     return points[points.length-1][1];
   }
   function surface(pixels, materials, wrap = false) {
+    const owners = materials && new Uint16Array(W*H), trees = [];
+    let owner = 0;
     function dot(x, y, c, id = 0) {
       x = Math.round(x); y = Math.round(y);
       if (wrap) x = (x % W + W) % W;
       if (x < 0 || y < 0 || x >= W || y >= H) return;
       const i = x + y * W;
       pixels[i] = color(c);
-      if (materials) materials[i] = id;
+      if (materials) { materials[i] = id; owners[i] = owner; }
     }
     function span(x0, x1, y, c, id = 0) {
       y = Math.round(y);
@@ -63,7 +65,7 @@
       const b = y * W + Math.min(W, Math.floor(x1) + 1);
       if (b <= a) return;
       pixels.fill(color(c), a, b);
-      if (materials) materials.fill(id, a, b);
+      if (materials) { materials.fill(id, a, b); owners.fill(owner, a, b); }
     }
     function rect(x, y, w, h, c, id = 0) {
       for (let dy = 0; dy < h; dy++) span(x, x + w - 1, y + dy, c, id);
@@ -83,7 +85,9 @@
         for (let k = 1; k < intersections.length; k += 2) span(intersections[k-1], intersections[k], y, c, id);
       }
     }
-    return { dot, span, rect, poly };
+    return { dot, span, rect, poly, owners, trees,
+      startTree(x,y,kind) { trees.push({x:Math.round(x),y:Math.round(y),kind}); owner=trees.length; },
+      endTree() { owner=0; } };
   }
   const biomes = {
     valley: {
@@ -245,6 +249,7 @@
     }
   }
   function pineTree(fg,x,y,h,width,pal,rng) {
+    fg.startTree(x,y,111);
     // Broad branch shelves are painted from the bottom up so the tiers overlap.
     const top=y-h, half=width/2;
     const bark=['433f39','655446','967456'];
@@ -277,6 +282,7 @@
     }
     fg.dot(x+lean,top,pal[4],8);
     if(h>40) fg.rect(x+lean-1,top+2,1,2,pal[4],8);
+    fg.endTree();
   }
   const groundShape = [[-1,125],[15,124],[34,123],[49,129],[62,132],[71,136],[82,136],[92,141],[101,142],[106,149],[118,150],[127,155],[137,155],[143,163],[153,166],[163,177],[180,180],[197,188],[214,189],[232,186],[249,189],[264,181],[279,177],[287,168],[302,166],[311,156],[324,155],[334,148],[348,146],[353,138],[368,136],[380,126],[394,125],[405,121],[416,119]];
   function earth(bg,fg,pixels,ids,palette,preset,rng,variation) {
@@ -585,6 +591,7 @@
     }
     function clamp01(v){return Math.max(0,Math.min(1,v));}
     function bloomingTree(x,y,h,green=false) {
+      fg.startTree(x,y,106);
       const s=h/34,point=([dx,dy])=>[x+dx*s,y+dy*s];
       const b=(p,c,id=5)=>fg.poly(p.map(point),c,id);
       b([[-4,0],[-2,-2],[-2,-9],[-3,-14],[-8,-19],[-13,-22],[-14,-26],[-10,-23],[-6,-22],[-2,-19],[-2,-23],[0,-28],[1,-32],[3,-31],[2,-26],[1,-21],[0,-16],[3,-18],[7,-21],[9,-28],[11,-29],[10,-22],[13,-24],[14,-25],[14,-22],[10,-19],[6,-17],[1,-12],[1,-5],[2,-2],[5,0]],'624a4b');
@@ -621,6 +628,7 @@
           fg.dot(x+dx,y+dy,'de9fb6',38);
         }
       }
+      fg.endTree();
     }
     const west=island(71,89,85,32,87),east=island(315,78,90,33,181);
     const stepping=island(210,117,34,12,55);
@@ -713,6 +721,7 @@
     // The old pollard has a forked trunk and curtains of leaves. Its timber
     // and every hanging frond are editable material in the world.
     const x = 43, foot = heights[x];
+    fg.startTree(x,foot,113);
     for (let y = foot - 28; y < foot; y++) fg.rect(x - 1, y, 3, 1, y % 5 ? '66523f' : '826749', 5);
     for (let dx = -20; dx <= 20; dx++) {
       const branch = foot - 28 - Math.round(Math.sin(Math.abs(dx) / 21 * Math.PI) * 6);
@@ -729,6 +738,7 @@
         fg.dot(x + dx, y, c, 8);
       }
     }
+    fg.endTree();
     for (const [px, tall] of [[8,39],[19,29],[367,25],[388,45],[406,36]])
       pineTree(fg, px, heights[px], tall, tall * .58, palette.pine, rng);
     for (const gx of [60,64,68,152,157,282,286,304,310,315,351,354]) {
@@ -944,7 +954,14 @@
       if(!marks.has(wall.core)||from===wall.core)marks.set(wall.core,{index:i,id:201,color:wall.color});
     }
     const supportAnchors=[...marks.values()];
-    return {background,skyLayers,cells,colors,seed:seedNumber,spring,supportAnchors,legacyWallSites,
+    const nativeTrees=fg.trees.map(p=>({x:Math.max(0,Math.min(width-1,Math.floor(p.x*width/W))),
+      y:Math.max(0,Math.min(height-1,Math.floor(p.y*height/H))),kind:p.kind,pixels:[]}));
+    for (let i=0;i<cells.length;i++) {
+      const x=i%width, y=Math.floor(i/width), source=Math.floor(y*H/height)*W+Math.floor(x*W/width);
+      const owner=fg.owners[source];
+      if (owner && [5,8,38].includes(cells[i])) nativeTrees[owner-1].pixels.push([i,cells[i],colors[i]]);
+    }
+    return {background,skyLayers,cells,colors,nativeTrees,seed:seedNumber,spring,supportAnchors,legacyWallSites,
       nursery: preset === 'nursery' ? {
         bed: {x: Math.floor(130*width/W), y: Math.floor(138*height/H)},
         gate: {left:Math.ceil(317*width/W), right:Math.ceil(337*width/W)-1,

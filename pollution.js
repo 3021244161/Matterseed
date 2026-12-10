@@ -7,7 +7,7 @@
   const soils = new Set([4, 15, 22, 37, 41, 44, 132, 133, 153, 154, 155]);
   const tileSize = 12;
   const clamp = (v) => Math.max(0, Math.min(100, Math.round(v)));
-  const leaf = (e, i) => (e.foliage?.layers.size ? e.foliage.at(i) : null);
+  const leaf = (e, i) => (e.foliage?.layers.size ? e.foliage.at(i) : null) || e.vegetation?.filmAt(i);
 
   function capacity(e, id) {
     if (!id || id === OIL) return 0;

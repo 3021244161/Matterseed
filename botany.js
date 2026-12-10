@@ -191,40 +191,13 @@
 
   function plantingSites(e, x, y, radius, id, limit = Infinity) {
     const profile = crops.get(id);
-    const sites = [];
-    if (!profile || x < 0 || x >= e.width || y < 0 || y >= e.height) return sites;
-    const spacing = shootForms.get(profile.kind)?.spacing || 3;
-    const consider = (gx) => {
-      if (gx < 0 || gx >= e.width || sites.length >= limit) return;
-      const site = surfaceSite(e, gx, y, radius, profile.kind);
-      if (site < 0 || covered(e, site)) return;
-      const gy = Math.floor(site / e.width);
-      for (let row = Math.max(0, gy - 2); row <= Math.min(e.height - 1, gy + 2); row++) {
-        for (let col = Math.max(0, gx - maxSpacing + 1); col <= Math.min(e.width - 1, gx + maxSpacing - 1); col++) {
-          const neighbor = row * e.width + col;
-          const other = e.plantKind[neighbor] || covered(e, neighbor)?.plantKind;
-          if (other && Math.abs(col - gx) < Math.max(spacing, shootForms.get(other)?.spacing || 3)) return;
-        }
-      }
-      if (sites.some(i => Math.abs(i % e.width - gx) < spacing && Math.abs(Math.floor(i / e.width) - gy) <= 2)) return;
-      sites.push(site);
-    };
-    consider(x);
-    for (let d = 1; d <= radius && sites.length < limit; d++) {
-      consider(x - d);
-      consider(x + d);
-    }
-    return sites;
+    if (!profile || limit<=0 || x<0 || x>=e.width || y<0 || y>=e.height) return [];
+    const site=surfaceSite(e,x,y,1,profile.kind);
+    return site>=0 ? [site] : [];
   }
 
   function plant(e, x, y, radius, id, limit) {
-    const sites = plantingSites(e, x, y, radius, id, limit);
-    for (const i of sites) {
-      paint(e, i, id);
-      e.seedBeds.add(i);
-    }
-    if (!sites.length) e.paintBlocked = '笔下没有空着的适生床位';
-    return sites.length;
+    return e.vegetation.drop(x,y,radius,id,limit);
   }
 
   function holdsSeed(e, i) {
@@ -245,16 +218,18 @@
     return {version:1, beds, shoots, canopy};
   }
 
-  function restorePlanting(data, cells, fields, foliage) {
+  function restorePlanting(data, cells, fields, foliage, legacy=false) {
     if (data === undefined) return new Set();
     const bad = () => { throw new Error('存档中的植株组织或床位无效'); };
     if (!data || data.version !== 1) bad();
     for (const rows of [data.beds, data.shoots, data.canopy]) if (!Array.isArray(rows) || rows.length > cells.length) bad();
     let last = -1;
+    const beds=[];
     for (const i of data.beds) {
       const kind = fields.plantKind[i], profile = crops.get(kind);
-      if (!Number.isInteger(i) || i <= last || i >= cells.length || !kind || profile?.grain !== cells[i] ||
-          fields.growthAge[i] >= rootStage) bad();
+      if (!Number.isInteger(i) || i <= last || i >= cells.length) bad();
+      if(kind && profile?.grain === cells[i] && fields.growthAge[i]<rootStage)beds.push(i);
+      else if(!legacy)bad();
       last = i;
     }
     for (const [rows, lower] of [[data.shoots,false],[data.canopy,true]]) {
@@ -268,7 +243,7 @@
         last = i;
       }
     }
-    return new Set(data.beds);
+    return new Set(beds);
   }
   function sowAt(gx, gy, x, y, radius) {
     if (radius < 3 || (gx === x && gy === y)) return true;
@@ -678,6 +653,7 @@
     if (!e.rules.growth || e.tick % 2) return;
     const amount = 2 * e.rules.growth;
     for (let i = e.cells.length - 1; i >= 0; i--) {
+      if(e.vegetation.seeds.size && e.vegetation.tracks(i))continue;
       const kind = seedKind(e, i);
       if (kind) {
         seedProgress(e, i, kind, amount);
@@ -696,6 +672,10 @@
 
   function describe(e, i) {
     if (i < 0 || i >= e.cells.length) return null;
+    if(!e.vegetation.tracks(i)){
+      const plant=e.vegetation.describe(i);
+      if(plant)return plant;
+    }
     const sampled = i,
       cell = covered(e, i),
       sampledId = livingAt(e, i);
@@ -747,6 +727,13 @@
     return { kind, stage, age, root: i, stress, reason };
   }
   window.MatterBotany = Object.freeze({
+    acceptedBed, seedBed, limitations, shadedByConstruction,
+    discoverGrowth(e,kind,bed,mature) {
+      if(!mature){if(kind===LEAF || kind===FLOWER)e.unlock('germination');return;}
+      if(kind===FLOWER && (bed===LOAM || bed===155))e.unlock('bloom');
+      const key=growthKeys.get(kind)?.find(row=>row[0]===bed)?.[1];
+      if(key)e.unlock(key);
+    },
     paint,
     plant,
     plantingSites,
@@ -754,6 +741,8 @@
     checkpoint,
     restorePlanting,
     flowerSite(e, i) {
+      const p=e.vegetation.at(i);
+      if(p && e.vegetation.organ[i]===FLOWER)return p.y*e.width+p.x;
       const root = owner(e, i);
       return root >= 0 && e.plantKind[root] === FLOWER ? root : i;
     },
@@ -771,7 +760,7 @@
         fresh: '在淡水边缘播种',
         marine: '在盐水中播种',
       };
-      return (scatter ? '散撒的种粒会随重力和水流移动。' : '沿床面播种，浅绿色标记是可用床位。') +
+      return (scatter ? '种粒从笔刷范围内落下。' : '种粒从笔尖落下，同一处可以叠种。浅绿色标记是预计着陆处。') +
         habitats[crops.get(id)?.bed] + '。';
     },
     isCrop: (id) => crops.has(id),

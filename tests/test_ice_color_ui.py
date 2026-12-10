@@ -79,6 +79,8 @@ class IceColorAcceptance(unittest.TestCase):
             # The fixture contains no raw minerals, so the version marker is the
             # only permitted migration. Its data bytes, fields and RNG stay exact.
             expected["rockMotion"]=1
+        if harness.game_version(self.pg)>=(1,5):
+            expected.update(version=5,vegetation={"version":1,"next":1,"seeds":[],"groups":[],"films":[]},ripples=[])
         self.assertEqual(saved["engine"],expected)
         self.p.restore_player_seed(saved);self.pg.select_option("#field-mode","material")
         self.assertEqual(self.colors(pigments),visible)

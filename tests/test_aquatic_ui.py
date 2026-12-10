@@ -80,7 +80,7 @@ class AquaticUI(unittest.TestCase):
         self.ui.point(187, 214)
         self.steps(50)
         exposed = self.checkpoint()
-        self.assertEqual(exposed['version'], 4)
+        self.assertEqual(exposed['version'], 5)
         fish = exposed['systems']['agents'][0]
         pool=harness.decode_cells(exposed['engine'])
         self.assertIn('dissolve', exposed['discoveries'])
@@ -174,7 +174,10 @@ class AquaticUI(unittest.TestCase):
             for a in old['systems']['agents']])
         self.assertEqual(restored['engine']['tick'],old['engine']['tick'])
         before=harness.decode_cells(old['engine']);after=harness.decode_cells(restored['engine'])
-        self.assertTrue(all(x==y or (y==201 and x in (3,4,8)) for x,y in zip(before,after)))
+        native=harness.native_tissue(restored["engine"])
+        self.assertTrue(all(x==y or (y==201 and x in (3,4,8)) or (y==0 and x in (5,8,18,38))
+                            for x,y in zip(before,after)))
+        self.assertTrue(native)
 
 
 if __name__=='__main__':

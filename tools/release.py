@@ -14,10 +14,10 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ARCHIVE = "Matterseed-1.4.0-web.zip"
+ARCHIVE = "Matterseed-1.5.0-web.zip"
 RUNTIME = (
     "index.html", "style.css", "assets/icons.js", "sprites.js", "landscape.js",
-    "catalog.js", "fields.js", "pollution.js", "physics.js", "fluids.js", "displacement.js", "support.js", "foliage.js", "thermal.js", "plant-species.js", "botany.js", "geology.js", "engine.js", "aquatic.js", "electricity.js", "respiration.js", "occupants.js", "systems.js", "seeds.js", "assets/html2canvas.min.js", "captures.js", "workbench.js",
+    "catalog.js", "fields.js", "pollution.js", "physics.js", "fluids.js", "displacement.js", "support.js", "foliage.js", "thermal.js", "plant-species.js", "botany.js", "plant-art.js", "vegetation.js", "geology.js", "engine.js", "aquatic.js", "electricity.js", "respiration.js", "occupants.js", "systems.js", "seeds.js", "assets/html2canvas.min.js", "captures.js", "workbench.js",
 )
 FILES = (*RUNTIME, "assets/feather-license.txt", "assets/html2canvas-license.txt", "tools/local_server.py", "tools/inspect_capture.cjs", "docs/部署与运行.md")
 RESOURCE_TAGS = {

@@ -113,7 +113,7 @@
     const level = seed?.engine;
     if (
       seed?.format !== FORMAT ||
-      ![1, 2, 3, 4].includes(seed.version) ||
+      ![1, 2, 3, 4, 5].includes(seed.version) ||
       (seed.version >= 2 &&
         (level?.version !== seed.version ||
           typeof level.fields !== 'string' ||

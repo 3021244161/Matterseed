@@ -192,6 +192,8 @@ class RockBrushUI(unittest.TestCase):
         before=base.occupied_records(old);after=base.occupied_records(actual)
         del old["data"],actual["data"]
         if not self.legacy:old["rockMotion"]=1
+        if base.game_version(self.pg)>=(1,5):
+            old.update(version=5,vegetation={"version":1,"next":1,"seeds":[],"groups":[],"films":[]},ripples=[])
         self.assertEqual(actual,old)
         self.assertEqual(before.keys(),after.keys())
         for i,record in before.items():

@@ -34,7 +34,7 @@
     const lower = e.foliage.layers.size ? e.foliage.at(i) : null;
     return (
       e.materialProperties[e.cells[i]].transmission *
-      (lower ? e.materialProperties[lower.id].transmission : 1)
+      (lower ? e.materialProperties[lower.id].transmission : 1) * (e.vegetation?.organ[i] ? .95 : 1)
     );
   };
   function illumination(e) {
@@ -47,8 +47,12 @@
     const buckets = e.lightFronts;
     for (let i = 0; i < n; i++) {
       const under = e.foliage.layers.size ? e.foliage.at(i) : null;
-      const value = e.burning[i] || under?.burning ? 94 :
+      const front = e.burning[i] || under?.burning ? 94 :
         cells[i]===33||cells[i]===34 ? window.MatterThermal.ironEmission(e.temperature[i]) : props[cells[i]].emission;
+      const tissue=e.vegetation?.organ[i];
+      const glow=tissue ? Math.round((e.vegetation.at(i)?.burn && !window.MatterSim.isAqueousWater(cells[i]) ?
+        82 : props[tissue].emission)*props[cells[i]].transmission) : 0;
+      const value=Math.max(front,glow);
       if (value) {
         output[i] = received[i] = value;
         buckets[value].push(i);

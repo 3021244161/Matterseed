@@ -114,8 +114,9 @@ class LocalPhysics(unittest.TestCase):
             if(id===2 && x>365)rightWater=Math.max(rightWater,temp);
             if(id===6){flame.push([x,y]);if(x<155)leftHot++;}
             if(id===12)steam.push([x,y,temp]);if(id===20)smoke++;if(id===47)clouds++;
-            if(tree && x>=53 && x<=79 && y>=49 && y<88 && [5,8,38].includes(id)){
-              treeCells++;treeTemp=Math.max(treeTemp,temp);treeBurn+=Number(e.burning[i]>0);
+            const organ=e.vegetation?.organ[i]||id;
+            if(tree && x>=53 && x<=79 && y>=49 && y<88 && [5,8,38].includes(organ)){
+              treeCells++;treeTemp=Math.max(treeTemp,temp);treeBurn+=Number(e.burning[i]>0||!!e.vegetation?.at(i)?.burn);
             }
           }
           return {leftWater,rightWater,leftHot,treeTemp,treeBurn,treeCells,

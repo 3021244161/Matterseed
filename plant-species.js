@@ -49,6 +49,8 @@
   crop(191, 191, 192, 'fungus');
   crop(192, 191, 192, 'fungus');
   const livingWood = 0xff497c64;
+  const names = {7:'草籽 野花种子',8:'草 草坪 牧草 草丛',38:'花种 野花',105:'橡树 树种',
+    106:'橡树 树苗',110:'松树 针叶树',111:'松树 针叶树',113:'柳树 垂柳',114:'柳树 垂柳',116:'蕨类 蕨草'};
   // Each row is a growth frame. Coordinates are relative to the original bud.
   // Parent 0 is the bud; subsequent numbers refer to earlier nodes in order.
   function shootForm(spacing, colors, frames) {
@@ -83,5 +85,5 @@
   for (const [kind, form] of shootForms) {
     for (const node of form.nodes.slice(1)) organs.set(kind*256+node.index, {kind, form, node});
   }
-  window.MatterPlantSpecies = Object.freeze({crops, native, shootForms, organs, livingWood, maxSpacing});
+  window.MatterPlantSpecies = Object.freeze({crops, native, shootForms, organs, livingWood, maxSpacing, names});
 })();

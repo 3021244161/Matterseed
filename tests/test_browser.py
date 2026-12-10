@@ -79,6 +79,22 @@ def decode_cells(snapshot):
     return cells
 
 
+def mature_plants(level, kind):
+    return sum(p["mature"] for p in level["vegetation"]["groups"] if p["kind"]==kind)
+
+
+def native_tissue(level):
+    # Coordinates from the saved root and its original, editable outline.
+    w=level["width"]; result={}
+    for p in sorted(level["vegetation"]["groups"],key=lambda p:(p["y"],p["id"])):
+        cuts=set(p["cuts"])
+        for dx,dy,material,_ in p["art"] or []:
+            x,y=p["x"]+dx,p["y"]+dy
+            if (dy+512)*1024+dx+512 not in cuts and 0<=x<w and 0<=y<level["height"]:
+                result[y*w+x]=material
+    return result
+
+
 class BrowserAcceptance(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -316,7 +332,7 @@ class BrowserAcceptance(unittest.TestCase):
         self.navigate("sandbox");self.click("#rules");self.pg.select_option("#growth","1");self.click("#apply-rules")
         self.steps(100)
         resumed=self.snapshot()
-        self.assertIn(106,decode_cells(resumed["engine"]))
+        self.assertGreater(mature_plants(resumed["engine"],106),0)
 
     def test_08_parallel_history_reconnects_after_portable_import(self):
         self.new("sandbox","empty","Origin")
@@ -363,7 +379,7 @@ class BrowserAcceptance(unittest.TestCase):
             self.point(170,60)
         saved=self.snapshot()
         self.assertTrue({"desiccate","earthmelt"}<=set(saved["discoveries"]))
-        self.assertEqual(saved["engine"]["version"],4)
+        self.assertEqual(saved["engine"]["version"],5)
         self.assertTrue(saved["engine"]["fields"])
         self.navigate("sandbox");self.click('[data-material="38"]');scatter_grains(self.pg);self.point(250,40)
         immediate=self.snapshot()
@@ -379,7 +395,7 @@ class BrowserAcceptance(unittest.TestCase):
         expect(self.pg.locator(".world-card")).to_have_count(1)
         self.click('[data-save-action="load"]');self.click("#confirm-load")
         upgraded=self.snapshot()
-        self.assertEqual(upgraded["version"],4)
+        self.assertEqual(upgraded["version"],5)
         self.assertEqual(legacy["engine"]["tick"],upgraded["engine"]["tick"])
         self.assertEqual(decode_cells(legacy["engine"]),decode_cells(upgraded["engine"]))
         self.assertTrue(upgraded["engine"]["fields"])
@@ -397,10 +413,10 @@ class BrowserAcceptance(unittest.TestCase):
         self.click('[data-material="7"]');self.point(193,140);self.steps(160)
         checkpoint=self.snapshot()
         self.assertIn("bloom",checkpoint["discoveries"])
-        self.assertIn(38,decode_cells(checkpoint["engine"]))
+        self.assertGreater(mature_plants(checkpoint["engine"],38),0)
         self.navigate("sandbox");self.click('[data-material="2"]')
-        for x in [186,193,200]:
-            self.point(x,146)
+        flower=next(p for p in checkpoint["engine"]["vegetation"]["groups"] if p["kind"]==38 and p["mature"])
+        self.point(flower["x"],flower["y"]-6)
         self.steps(130)
         self.assertIn("garden",self.snapshot()["completed"])
 
@@ -414,7 +430,7 @@ class BrowserAcceptance(unittest.TestCase):
         upgraded=self.snapshot()
         original=decode_cells(previous["engine"])
         self.assertEqual(original,decode_cells(upgraded["engine"]))
-        self.assertEqual(upgraded["engine"]["version"],4)
+        self.assertEqual(upgraded["engine"]["version"],5)
         self.navigate("sandbox");self.steps(70)
         moved=decode_cells(self.snapshot()["engine"])
         for material in [3,10]:

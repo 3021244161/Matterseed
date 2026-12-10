@@ -52,7 +52,7 @@
       for (; head < end; head++) {
         const i = q.queue[head];
         oilAmount += e.oilResidue[i];
-        if (forage && !found && edible(e.foliage?.plantAt(i))) {
+        if (forage && !found && edible(e.vegetation?.organ[i]||e.foliage?.plantAt(i))) {
           found = true;
           foodStep = q.first[head];
         }
@@ -63,7 +63,7 @@
           if (
             forage &&
             !found &&
-            (edible(e.cells[n]) || (wet(e.cells[n]) && edible(e.foliage?.plantAt(n))))
+            (edible(e.cells[n]) || (wet(e.cells[n]) && edible(e.vegetation?.organ[n]||e.foliage?.plantAt(n))))
           ) {
             found = true;
             foodStep = q.first[head];
@@ -115,7 +115,7 @@
       const cover = e.foliage?.at(n),
         id = cover ? cover.id : e.cells[n];
       if (!edible(id) || (cover && !wet(e.cells[n]))) continue;
-      if (!e.foliage?.consume(n)) e.write(n, 0);
+      if (!e.vegetation?.erase(n) && !e.foliage?.consume(n)) e.write(n, 0);
       a.energy = Math.min(140, a.energy + 22);
       s.counters.fed++;
       return;
@@ -352,6 +352,7 @@
     const alpha=ctx.globalAlpha;
     for (const [dx, dy, key] of pose(a, tick)) {
       if(engine){
+        if(engine.vegetation.inFrontOf((a.y+dy)*engine.width+a.x+dx,a.y))continue;
         const id=engine.sample(a.x+dx,a.y+dy);
         const props=engine.materialProperties[id];
         ctx.globalAlpha=id && !window.MatterFoliage.isLeaf(id) &&

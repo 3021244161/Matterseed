@@ -120,7 +120,7 @@ class CameraTests(unittest.TestCase):
         self.assertEqual(len(records),2)
         first,second=sorted(records,key=lambda m:m['capturedAt'])
         self.assertLess(first['tick'],second['tick'])
-        self.assertEqual([first['ui']['fieldMode'],second['ui']['fieldMode']],['both','light'])
+        self.assertEqual([first['ui']['fieldMode'],second['ui']['fieldMode']],['material','light'])
         for m in records:
             self.assertTrue(m['ui']['playing'])
             seed=json.loads((self.records/m['id']/'state.matterseed.json').read_bytes())

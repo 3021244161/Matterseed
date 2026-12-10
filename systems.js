@@ -132,13 +132,15 @@
             if(!ground.has(this.read(x,y))||!this.free(x,y-1)||!this.free(x,y-3))continue;
             let earth=false;for(let dy=0;dy<9;dy++)if([1,3,4,22,37].includes(this.read(x,y+dy)))earth=true;
             if(!earth)continue;
-            const rank=Math.abs(delta)+Math.max(0,y-this.height*.78);
+            const rank=Math.abs(delta)+Math.max(0,y-this.height*.78)+(this.engine.skyLight[(y-1)*this.width+x]<22?65:0);
             if(rank<score){score=rank;best=[x,y-1];}break;
           }
         }
         return best;
       };
-      const left=bank(this.engine.nursery ? .86 : .27),right=bank(this.engine.nursery ? .37 : .76);
+      const islands=this.engine.supportAnchors.length>0;
+      const [grazing,flowers]=this.engine.nursery ? [.86,.37] : islands ? [.075,.935] : [.27,.76];
+      const left=bank(grazing),right=bank(flowers);
       if(!left&&!right)return;
       const [x,y]=left||right,[u,v]=right||left;
       this.spawn('grazer',x,y);
@@ -158,7 +160,10 @@
               if(![1,3,4,8,18,22,37].includes(this.read(gx,gy+2)))continue;
               this.write(gx,gy+1,37);
               this.engine.moisture[i+this.width]=74;
-              this.write(gx,gy,38);
+              if(this.engine.vegetation.habitat){
+                const plant=this.engine.vegetation.sprout(i,38);plant.mature=1;plant.buds=[];
+                this.engine.vegetation.index();
+              } else this.write(gx,gy,38);
               lastPlant=[gx,gy];blossoms++;break;
             }
           }
@@ -188,11 +193,11 @@
       if(type==='fish')Object.assign(a,window.MatterAquatic.spawn(this.read(x,y)));
       this.agents.push(a); return a;
     }
-    canPaint(id,tool='brush'){return this.budget===null||(tool!=='brush'&&tool!=='sow')||id===0||this.budget>0;}
+    canPaint(id,tool='brush'){return this.budget===null||!['brush','sow','scatter'].includes(tool)||id===0||this.budget>0;}
     charge(count){if(this.budget!==null)this.budget=Math.max(0,this.budget-count);}
     paint(x,y,radius,id,tool='brush'){
       if(!this.canPaint(id,tool))return fail('物资已用尽，观察新反应可获得补给');
-      const paid=this.budget!==null&&(tool==='brush'||tool==='sow')&&id!==0;
+      const paid=this.budget!==null&&['brush','sow','scatter'].includes(tool)&&id!==0;
       const changed=this.engine.paint(x,y,radius,id,tool,paid?this.budget:Infinity)||0;
       if(!changed && this.engine.paintBlocked)return fail(this.engine.paintBlocked);
       if(paid)this.charge(changed);
@@ -205,7 +210,9 @@
       if(this.budget!==null&&this.budget<item.cost)return fail('物资不足，观察新反应可获得补给');
       if(species.has(type)){
         if(this.agents.length>=maxAgents)return fail('世界生物数量已达上限');
-        if(type==='fish'?!window.MatterAquatic.canPlace(this.engine,x,y):!this.free(x,y))return fail(type==='fish'?'请将鱼放在水中或池面上方':'请将生物放在有空气的位置');
+        const phase=this.engine.materialProperties[this.read(x,y)].transport;
+        if(type==='fish'?!window.MatterAquatic.canPlace(this.engine,x,y):phase!=='gas'&&phase!=='liquid')
+          return fail(type==='fish'?'请将鱼放在水中或池面上方':'请将生物放在空气或液体里');
         this.spawn(type,x,y);
       }else{
         if(this.devices.length>=maxDevices)return fail('装置数量已达上限');
@@ -316,8 +323,10 @@
         const phase=this.engine.materialProperties[this.read(x,y)].transport;
         if(phase!=='gas'&&phase!=='liquid')continue;
         const footing=this.read(x,y+1);
+        if(a.condition==='normal' && !water.has(this.read(a.x,a.y)) && water.has(footing) &&
+            water.has(this.read(x,y+2)) && water.has(this.read(x,y+3)))continue;
         if(rise && this.engine.materialProperties[footing].transport!=='cohesive' &&
-           !this.engine.support.looseMinerals.has(footing))continue;
+           !this.engine.support.isLooseDeposit(footing))continue;
         if(!this.headFits(a,x,y,dx))continue;
         a.x=x;a.y=y;a.heading=dx;return;
       }
@@ -358,17 +367,20 @@
       const diet=a.type==='pollinator'?nectar:foods;
       return this.nearest(a.x,a.y,a.genes.sight,(id,x,y)=>{
         const i=x+y*this.width;
-        return diet.has(this.engine.foliage.plantAt(i)||id)&&(a.type==='pollinator'?
+        const tissue=this.engine.vegetation.organ[i];
+        return diet.has(((!id||water.has(id)) && tissue)||this.engine.foliage.plantAt(i)||id)&&(a.type==='pollinator'?
           !this.nectarSites.has(window.MatterBotany.flowerSite(this.engine,i)) && this.flowerInReach(a,x,y):y>=a.y-5&&y<=a.y+2);
       });
     }
     feed(a,pos) {
       const [x,y]=pos;
       if(a.type==='pollinator'){
-        const bed=this.nearest(x,y,5,(id,px,py)=>ground.has(id)&&this.free(px,py-1));
         this.nectarSites.set(window.MatterBotany.flowerSite(this.engine,x+y*this.width),this.tick+96);
-        if(this.engine.rules.growth>0&&bed&&this.write(bed[0],bed[1]-1,7))this.counters.pollinated++;
-      }else if(!this.engine.foliage.consume(x+y*this.width))this.write(x,y,0);
+        if(this.engine.rules.growth>0){
+          const air=this.nearest(x,y,2,id=>!id);
+          if(air && this.engine.vegetation.grain(air[1]*this.width+air[0],7))this.counters.pollinated++;
+        }
+      }else if(!this.engine.vegetation.erase(x+y*this.width) && !this.engine.foliage.consume(x+y*this.width))this.write(x,y,0);
       a.energy=Math.min(140,a.energy+23);this.counters.fed++;
     }
     build(a){
@@ -391,9 +403,9 @@
       let target=null, intent='';
       if(a.energy<(builder?90:114)){target=this.food(a);intent='eat';}
       if(!target&&builder){
-        target=this.nearest(a.x,a.y,a.genes.sight,(id,x,y)=>wood.has(id)&&y>=a.y-5&&y<=a.y+2);intent='wood';this.build(a);
+        target=this.nearest(a.x,a.y,a.genes.sight,(id,x,y)=>(wood.has(id)||(!id&&this.engine.vegetation.organ[y*this.width+x]===5))&&y>=a.y-5&&y<=a.y+2);intent='wood';this.build(a);
       }
-      if(growth>0&&!builder&&!a.cooldown&&a.energy>=95&&this.agents.length<maxAgents){
+      if(growth>0&&(!builder||this.homes.length)&&!a.cooldown&&a.energy>=95&&this.agents.length<maxAgents){
         const partner=this.agents.find(o=>o!==a&&o.type===a.type&&o.energy>=80&&!o.cooldown&&Math.hypot(o.x-a.x,o.y-a.y)<=a.genes.sight*2);
         if(partner){target=[partner.x,partner.y];intent='mate';}
       }
@@ -402,7 +414,7 @@
       const reached=target&&(a.type==='pollinator'?Math.hypot(a.x-target[0],a.y-target[1])<=2.5:Math.abs(a.x-target[0])<=2);
       if(reached){
         if(intent==='eat')this.feed(a,target);
-        else if(intent==='wood'&&this.write(...target,0)){this.stock++;this.counters.harvested++;this.build(a);}
+        else if(intent==='wood'&&(this.read(...target)?this.write(...target,0):this.engine.vegetation.harvestWood(target[1]*this.width+target[0]))){this.stock++;this.counters.harvested++;this.build(a);}
       }else if(a.type==='pollinator'){
         if(!target && this.random()<.10)this.turn(a);
         const tx=target?target[0]:a.x+a.heading;
@@ -459,8 +471,8 @@
       this.seen.add(id);if(this.budget!==null)this.budget+=16;this.settle();return true;
     }
     creatureAt(x,y){
-      for(let i=this.agents.length-1;i>=0;i--){
-        const a=this.agents[i], pixels=animalPose(a,this.tick);
+      for(const a of [...this.agents].sort((a,b)=>b.y-a.y||b.id-a.id)){
+        const pixels=animalPose(a,this.tick);
         if(pixels.some(([dx,dy])=>a.x+dx===x && a.y+dy===y))return a;
       }
       return null;
@@ -652,18 +664,21 @@
           ctx.fillStyle=d.powered&&b.powered?'#dba575':'#565365';
           ctx.fillRect(Math.min(d.x,b.x),d.y,Math.abs(d.x-b.x)+1,1);ctx.fillRect(b.x,Math.min(d.y,b.y),1,Math.abs(d.y-b.y)+1);
       }
-      for(const h of this.homes)stamp(ctx,h.x,h.y,sprites.home);
-      for(const d of this.devices){
-        stamp(ctx,d.x,d.y,sprites[d.type]);
-        if(d.type==='wire'){ctx.fillStyle=d.powered?'#ffcc76':'#556878';ctx.fillRect(d.x,d.y-1,1,1);}
-        else if(this.hasPower(d)){ctx.fillStyle=this.tick%24<18?'#f8d882':'#90bc79';ctx.fillRect(d.x+1,d.y-2,2,1);}
-        if(d.type==='generator'){
-          const p=Math.floor(this.tick/5)%4;
-          const blades=[[[0,-3],[2,1],[-2,1]],[[2,-2],[1,2],[-2,0]],[[2,-1],[0,3],[-2,-1]],[[2,0],[-1,2],[-1,-2]]][p];
-          ctx.fillStyle='#e2d7b5';for(const [x,y] of blades){ctx.fillRect(d.x+x,d.y-8+y,1,1);ctx.fillRect(d.x+Math.round(x/2),d.y-8+Math.round(y/2),1,1);}
+      const objects=[...this.homes,...this.devices,...this.agents].sort((a,b)=>a.y-b.y||a.id-b.id);
+      for(const a of objects){
+        if(!species.has(a.type)){
+          stamp(ctx,a.x,a.y,sprites[a.type||'home'],this.engine);
+          const mark=(x,y,color)=>{
+            ctx.globalAlpha=opacity(this.engine,x,y,a.y);ctx.fillStyle=color;ctx.fillRect(x,y,1,1);ctx.globalAlpha=1;
+          };
+          if(a.type==='wire')mark(a.x,a.y-1,a.powered?'#ffcc76':'#556878');
+          else if(this.hasPower(a))for(const dx of [1,2])mark(a.x+dx,a.y-2,this.tick%24<18?'#f8d882':'#90bc79');
+          if(a.type==='generator'){
+            const blades=[[[0,-3],[2,1],[-2,1]],[[2,-2],[1,2],[-2,0]],[[2,-1],[0,3],[-2,-1]],[[2,0],[-1,2],[-1,-2]]][Math.floor(this.tick/5)%4];
+            for(const [x,y] of blades){mark(a.x+x,a.y-8+y,'#e2d7b5');mark(a.x+Math.round(x/2),a.y-8+Math.round(y/2),'#e2d7b5');}
+          }
+          continue;
         }
-      }
-      for(const a of this.agents){
         const pixels=animalPose(a,this.tick);
         if(a.type==='fish')window.MatterAquatic.draw(ctx,a,this.tick,this.engine);
         else drawPixels(ctx,a.x,a.y,pixels,a.genes.tint,a.type,this.engine);
@@ -717,21 +732,22 @@
     if(a.type==='grazer' && a.generation>0 && a.age<75)rows=sprites.fawn;
     return silhouette(rows,a.heading,phase && a.type!=='pollinator');
   }
+  function opacity(engine,x,y,feet) {
+    if(x<0||y<0||x>=engine.width||y>=engine.height)return 0;
+    const i=y*engine.width+x,id=engine.cells[i],p=engine.materialProperties[id];
+    if(engine.vegetation.inFrontOf(i,feet))return 0;
+    if(p.transport==='liquid')return .18+.53*p.transmission;
+    return id && !window.MatterFoliage.isLeaf(id) && (p.transport==='grain'||p.transport==='cohesive') ? p.transmission : 1;
+  }
   function drawPixels(ctx,x,y,pixels,tint,type,engine){
     const base=ctx.globalAlpha??1;
     for(const [dx,dy,key] of pixels){
-      if(engine){
-        const gx=x+dx,gy=y+dy;
-        const id=gx>=0&&gy>=0&&gx<engine.width&&gy<engine.height?engine.cells[gy*engine.width+gx]:0;
-        const p=engine.materialProperties[id];
-        ctx.globalAlpha=p.transport==='liquid'?base*(.18+.53*p.transmission):
-            id && !window.MatterFoliage.isLeaf(id) && (p.transport==='grain'||p.transport==='cohesive') ? base*p.transmission : base;
-      }
+      if(engine)ctx.globalAlpha=base*opacity(engine,x+dx,y+dy,y);
       ctx.fillStyle=type==='grazer'&&key==='c'?coats[tint]:type==='pollinator'&&key==='a'?wings[tint]:palette[key];
       ctx.fillRect(x+dx,y+dy,1,1);
     }
     if(engine)ctx.globalAlpha=base;
   }
-  function stamp(ctx,x,y,rows){drawPixels(ctx,x,y,silhouette(rows,1,false),0,'');}
+  function stamp(ctx,x,y,rows,engine){drawPixels(ctx,x,y,silhouette(rows,1,false),0,'',engine);}
   window.MatterSystems={Session,modes,items,missions,disasters};
 })();

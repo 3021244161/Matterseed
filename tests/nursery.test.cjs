@@ -26,73 +26,65 @@ function bed(e, soil=37, top=e.height-3) {
   }
 }
 
-test('holding a planting brush spends one unit per vacant bed, through pause, sprouting and reload', t => {
-  const e=blank(), s=new Session(e,'survival',123,{initialize:false});
+test('overlapping planting pays for grains at the brush; the same root supports neighboring trees and turf',()=>{
+  const e=blank(),s=new Session(e,'survival',123,{initialize:false}),w=e.width,y=e.height-4;
   bed(e);
-  e.rules.growth=0;
-  const put=()=>s.paint(30,8,9,38,'sow');
-  const first=put().changed, budget=s.budget;
-  assert.ok(first>=5);
-  for (let i=0;i<20;i++) { put(); advance(e,2); }
-  assert.equal(s.budget,budget);
-  assert.equal(e.seedBeds.size,first);
-  assert.equal(e.cells.filter(id=>id===7).length,first);
-  const saved=e.snapshot(), branch=blank();
-  branch.restore(saved);
-  assert.deepEqual([...branch.seedBeds].sort(),[...e.seedBeds].sort());
-  assert.throws(()=>branch.restore({...saved, planting:{...saved.planting,beds:[1]}}));
-  assert.deepEqual(branch.snapshot(),saved);
-  e.rules.growth=branch.rules.growth=1;
-  for(let i=0;i<60;i++) { put(); advance(e,2); advance(branch,2); }
-  assert.deepEqual(branch.snapshot(),e.snapshot());
-  assert.equal(e.plantKind.filter(id=>id===38).length,first);
-  assert.ok(e.cells.filter(id=>id===38).length>=first*3);
-  assert.equal(s.budget,budget);
-  t.diagnostic(`20 repeated sowings, ${first} seeds, ${first} flowering roots, ${480-budget} units spent`);
-});
-
-test('sowing respects first contact, adjacent species spacing and releases a seed when its footing is removed',()=>{
-  const e=blank(),w=e.width, root=30+(e.height-4)*w;
-  assert.equal(e.paint(30,8,5,38,'sow'),0);
-  bed(e);
-  for(let x=20;x<41;x++) e.write(20*w+x,201);
-  assert.equal(e.paint(30,8,5,38,'sow'),0);
-  for(let x=20;x<41;x++) e.write(20*w+x,0);
-  e.write(20*w+30,8);
-  assert.equal(e.paint(30,8,0,38,'sow'),0);
-  e.write(20*w+30,0);
-  assert.equal(e.paint(30,8,0,113,'sow'),1);
-  assert.equal(e.paint(37,8,0,38,'sow'),0);
-  assert.equal(e.paint(40,8,0,38,'sow'),1);
-  for(let x=28;x<33;x++) for(let dy=1;dy<=2;dy++)e.write(root+dy*w+x-30,0);
-  advance(e,4);
-  assert.ok(!e.seedBeds.has(root));
-  assert.equal(e.cells[root],0);
-  assert.ok(e.cells.includes(7));
-});
-
-test('willow, fern and pine unfold connected, distinct editable shoots on moist ground', t=>{
-  const shapes=[];
-  for (const [id, dx, dy] of [[113,-3,-1],[116,0,-5],[111,0,-6]]) {
-    const e=blank(), w=e.width, y=e.height-4, root=y*w+30;
-    bed(e); e.paint(30,8,0,id,'sow');
-    advance(e,82);
-    const checkpoint=e.snapshot(), branch=blank();
-    branch.restore(checkpoint);
-    advance(e,56); advance(branch,56);
-    assert.deepEqual(branch.snapshot(),e.snapshot());
-    const tip=(y+dy)*w+30+dx;
-    assert.equal(e.cells[tip],8, id+' canopy');
-    assert.equal(window.MatterBotany.describe(e,tip).root,root);
-    const footprint = [];
-    for (let yy=y-8;yy<=y;yy++)for(let xx=25;xx<=35;xx++)
-      if(e.cells[yy*w+xx]) footprint.push([xx-30,yy-y,e.cells[yy*w+xx]]);
-    shapes.push(JSON.stringify(footprint));
-    assert.ok(e.foliage.erase(tip));
-    assert.equal(e.cells[tip],0);
-    t.diagnostic(`${window.MatterSim.elements[id].name}: ${footprint.length} cells at step ${e.tick}`);
+  assert.equal(s.paint(30,12,1,8,'sow').changed,1);
+  assert.equal(e.sample(30,12),7);advance(e,5);assert.equal(e.sample(30,17),7);
+  advance(e,100);
+  for(const x of [29,30,31,30,30]){
+    assert.equal(s.paint(x,12,1,106,'sow').changed,1);
+    advance(e,2);
   }
-  assert.equal(new Set(shapes).size,3);
+  assert.equal(s.budget,474);advance(e,100);
+  const oak=e.vegetation.roots.get((y*w+30)*256+106);
+  assert.equal(oak.mature,3);assert.ok(e.vegetation.roots.get((y*w+30)*256+8).mature);
+  assert.ok(e.inspect(30,y).organism.overlapping>=4); // Neighboring tree silhouettes can overlap this root as well.
+  for(const x of [29,31])assert.equal(e.vegetation.roots.get((y*w+x)*256+106).mature,1);
+  assert.equal(e.cells[y*w+30],0);
+  const snapshot=e.snapshot(),fork=blank();fork.restore(snapshot);
+  assert.deepEqual(fork.snapshot(),snapshot);
+  const invalid=structuredClone(snapshot);invalid.vegetation.groups[0].x=-1;
+  assert.throws(()=>fork.restore(invalid));assert.deepEqual(fork.snapshot(),snapshot);
+});
+
+test('loose propagules float, burn and wait for actual ground; a grounded tree lets water occupy its trunk',()=>{
+  const e=blank(),w=e.width,y=e.height-4;
+  e.paint(30,8,1,106,'sow');advance(e,95);
+  assert.equal(e.vegetation.groups.size,0);assert.equal(e.sample(30,e.height-1),105);
+  const lake=blank();bed(lake);
+  for(let row=20;row<=y;row++)for(let x=0;x<w;x++)lake.write(row*w+x,2);
+  const before=lake.cells.filter(v=>v===2).length;
+  assert.equal(lake.paint(30,26,1,106,'sow'),1);advance(lake,55);
+  assert.equal(lake.cells.filter(v=>v===2).length,before);
+  assert.ok(lake.cells.indexOf(105)<22*w);assert.equal(lake.vegetation.groups.size,0);
+  const fire=blank();fire.write(15*w+15,6);assert.equal(fire.paint(15,15,1,106,'sow'),1);
+  assert.equal(fire.sample(15,15),6);assert.ok(fire.cells.includes(16));assert.equal(fire.vegetation.seeds.size,0);
+  const garden=blank();bed(garden);garden.paint(30,12,1,106,'sow');advance(garden,100);
+  const tree=[...garden.vegetation.groups.values()][0], position=[tree.x,tree.y], mask=garden.vegetation.pixels(tree);
+  for(let row=10;row<=y;row++)for(let x=0;x<w;x++)garden.write(row*w+x,2);
+  const volume=garden.cells.filter(v=>v===2).length;
+  advance(garden,140);assert.deepEqual([tree.x,tree.y],position);
+  assert.equal(garden.vegetation.pixels(tree),mask);assert.equal(garden.cells.filter(v=>v===2).length,volume);
+  const probe=garden.inspect(30,y-2);assert.equal(probe.frontId,2);assert.equal(probe.organism.organ,5);
+  assert.ok(tree.wet>70);assert.equal(garden.vegetation.ignite((y-2)*w+30),false);
+});
+
+test('fixed species unfold to full size in sixty suitable growth steps, with a deterministic animated checkpoint',()=>{
+  const masks=[];
+  for(const id of [106,113,116,111]){
+    const e=blank(),w=e.width,y=e.height-4;bed(e);
+    e.paint(30,y,1,id,'sow');advance(e,1);
+    const p=[...e.vegetation.groups.values()][0],early=e.vegetation.pixels(p);
+    assert.equal(p.mature,0);advance(e,29);const mid=e.snapshot(),fork=blank();fork.restore(mid);
+    advance(e,29);assert.equal(p.mature,0);advance(e,1);advance(fork,30);
+    assert.equal(p.mature,1);assert.deepEqual(e.snapshot(),fork.snapshot());
+    const adult=e.vegetation.pixels(p);assert.ok(adult.length>early.length);
+    masks.push(JSON.stringify(adult));
+    e.paint(30,y,1,id,'sow');advance(e,60);assert.equal(p.mature,2);assert.deepEqual(e.vegetation.pixels(p),adult);
+    assert.equal(e.cells[y*w+30],0);
+  }
+  assert.equal(new Set(masks).size,4);
 });
 
 test('equal masses of dry sand and angular stone collapse to different repose slopes', t=>{
@@ -112,27 +104,18 @@ test('equal masses of dry sand and angular stone collapse to different repose sl
   assert.ok(widths[0]>widths[1]+3);
 });
 
-test('leaf ownership survives recoloring, flowing water and a covered checkpoint; cutting its parent severs only that branch',()=>{
-  const e=blank(),w=e.width,y=e.height-4,root=y*w+30;
-  bed(e); e.paint(30,8,0,113,'sow'); advance(e,138);
-  const leaf=root-w-3, parent=leaf-w, other=root-w+3;
-  const node=e.shootNode[leaf];
-  assert.ok(node);
-  e.colors[leaf]=0xff77654a;
-  assert.equal(window.MatterBotany.describe(e,leaf).root,root);
-  e.paint(27,y-1,0,2);
-  assert.equal(e.cells[leaf],2); assert.equal(e.foliage.at(leaf).shootNode,node);
-  assert.equal(e.shootNode[leaf],0);
-  const fork=blank(), saved=e.snapshot(); fork.restore(saved);
-  assert.equal(window.MatterBotany.describe(fork,leaf).root,root);
-  assert.deepEqual(fork.snapshot(),saved);
-  assert.throws(()=>fork.restore({...saved,planting:{...saved.planting,shoots:[[0,node]]}}));
-  assert.deepEqual(fork.snapshot(),saved);
-  advance(fork,20); advance(e,20); assert.deepEqual(fork.snapshot(),e.snapshot());
-  assert.equal(e.shootNode[leaf],node); assert.equal(e.colors[leaf],0xff77654a);
-  e.foliage.erase(parent);
-  assert.equal(window.MatterBotany.describe(e,leaf).root,null);
-  assert.equal(window.MatterBotany.describe(e,other).root,root);
+test('pruning a submerged leaf preserves its water and another tree, including through a portable checkpoint',()=>{
+  const e=blank(),w=e.width,y=e.height-4;bed(e);
+  e.paint(30,y,1,113,'sow');e.paint(48,y,1,111,'sow');advance(e,65);
+  const tree=[...e.vegetation.groups.values()].find(p=>p.kind===113);
+  const [dx,dy]=e.vegetation.pixels(tree).find(([dx,dy,id])=>dx < -6 && id===8);
+  const i=(y+dy)*w+30+dx;e.rules.gravity=0;e.write(i,2);e.render();
+  const before=e.snapshot(),branch=blank();branch.restore(before);
+  assert.equal(branch.inspect(30+dx,y+dy).frontId,2);assert.equal(branch.vegetation.at(i).kind,113);
+  assert.equal(e.paint(30+dx,y+dy,0,0,'erase-plants'),1);assert.equal(e.cells[i],2);e.render();
+  assert.equal(e.vegetation.at(i),undefined);
+  const edited=e.snapshot();branch.restore(edited);advance(e,30);advance(branch,30);assert.deepEqual(e.snapshot(),branch.snapshot());
+  assert.ok([...e.vegetation.groups.values()].some(p=>p.kind===111));
 });
 
 test('the nursery gate holds its load until opened; mid-fall resume reproduces the deposits and the sky', t=>{
@@ -176,22 +159,17 @@ test('clouds move behind fixed ridges and change measured daylight; roof and loc
 test('the playable creek has a water-fed spring, a dry flower bed and a neighboring garden that sustains pollination',t=>{
   const scene=generate('nursery'), e=new Engine(canvas(),scene), w=e.width;
   const s=new Session(e,'sandbox',scene.seed);
-  const dry=[...e.seedBeds].find(i=>i%w===73), willow=[...e.seedBeds].find(i=>i%w===83);
-  assert.ok(Number.isInteger(dry) && Number.isInteger(willow));
+  const dry=[...e.vegetation.seeds].find(i=>i%w===73);
   for(let tick=0;tick<210;tick++)s.advance();
-  assert.equal(e.growthAge[dry],0);
+  assert.ok(e.vegetation.seeds.has(dry));
   assert.match(window.MatterBotany.describe(e,dry).reason,/缺水/);
-  assert.equal(e.plantKind[willow],113); assert.equal(e.growthAge[willow],126);
+  assert.ok([...e.vegetation.groups.values()].some(p=>p.x===83 && p.kind===113 && p.mature));
   assert.ok(s.counters.pollinated>0);
-  const wet=new Engine(canvas(),scene); wet.restore(e.snapshot());
-  for(let pour=0;pour<3;pour++){
-    wet.paint(73,Math.floor(dry/w)-10,2,2);
-    advance(wet,25); advance(e,25);
-  }
-  advance(wet,100); advance(e,100);
-  assert.equal(e.growthAge[dry],0);
-  const watered=Array.from(wet.plantKind.keys()).find(i=>Math.abs(i%w-73)<=2 && wet.plantKind[i]===38 && wet.growthAge[i]>=78);
-  assert.ok(Number.isInteger(watered));
+  const wet=new Engine(canvas(),scene);wet.restore(e.snapshot());
+  for(let pour=0;pour<3;pour++){wet.paint(73,Math.floor(dry/w)-10,2,2);advance(wet,25);advance(e,25);}
+  advance(wet,100);advance(e,100);
+  assert.ok(e.vegetation.seeds.has(dry));
+  assert.ok([...wet.vegetation.groups.values()].some(p=>Math.abs(p.x-73)<=2 && p.kind===38 && p.mature));
   const {anchor,outlet}=scene.spring;
   e.paint(outlet.x,outlet.y,0,0,'erase');
   const before=e.cells.filter(id=>id===2).length;
@@ -199,7 +177,6 @@ test('the playable creek has a water-fed spring, a dry flower bed and a neighbor
   assert.equal(e.sample(outlet.x,outlet.y),2); assert.equal(e.cells.filter(id=>id===2).length,before);
   e.paint(anchor.x,anchor.y,0,0,'erase'); e.paint(outlet.x,outlet.y,0,0,'erase'); e.feedSpring();
   assert.equal(e.sample(outlet.x,outlet.y),0);
-  t.diagnostic(`dry age 0, watered age ${wet.growthAge[watered]}, natural seed dispersals by step 210: ${s.counters.pollinated}`);
 });
 
 test('a butterfly can visit an exposed blossom but cannot feed through a partition',()=>{
@@ -210,4 +187,31 @@ test('a butterfly can visit an exposed blossom but cannot feed through a partiti
   e.write(20*w+29,0);
   assert.deepEqual(s.food(a),[30,20]);
   s.moveAgent(a); assert.equal(s.counters.fed,1);
+});
+
+test('animals can share the same coordinates with one another, a rooted tree and flooding water',()=>{
+  const e=blank(),s=new Session(e,'sandbox',7,{initialize:false}),y=e.height-4;
+  bed(e);e.paint(30,y,1,106,'sow');advance(e,60);
+  assert.equal(e.inspect(30,y).organism.kind,106);
+  for(let k=0;k<4;k++)assert.ok(s.place('grazer',30,y).ok);
+  const ids=s.agents.map(a=>a.id);
+  assert.equal(new Set(ids).size,4);assert.ok(s.agents.every(a=>a.x===30&&a.y===y));
+  e.write(y*e.width+30,2);
+  assert.ok(s.place('grazer',30,y).ok);assert.equal(e.sample(30,y),2);
+  e.write(y*e.width+30,201);assert.equal(s.place('grazer',30,y).ok,false);
+});
+
+test('128 seeds at one root keep every plant and the same final silhouette as a single oak',t=>{
+  const e=blank(),one=blank(),y=e.height-4;bed(e);bed(one);
+  for(let k=0;k<128;k++){
+    assert.equal(e.paint(30,y,20,105,'sow'),1);
+    if(!k)one.paint(30,y,1,105,'sow');
+    e.step();one.step();
+  }
+  advance(e,60);advance(one,60);
+  const root=y*e.width+30;
+  assert.equal(e.vegetation.at(root).mature,128);assert.equal(e.vegetation.groups.size,1);
+  assert.equal(e.vegetation.seeds.size,0);assert.deepEqual(e.vegetation.organ,one.vegetation.organ);
+  e.render();one.render();assert.deepEqual(e.pixels,one.pixels);
+  t.diagnostic('128 mature oaks, one shared root, identical per-pixel mature outline');
 });

@@ -104,7 +104,7 @@ test('extended entries unlock with actual products in both orientations, includi
       if (reverse) after.reverse();
       let observed;
       const engine=makeEngine(id=>{
-        if(id===r.id && !observed) observed=Array.from(engine.cells);
+        if(id===r.id && !observed) observed=[...engine.cells,...Array.from(engine.vegetation.groups.values()).filter(p=>p.mature).map(p=>p.kind)];
       },r.growth?11:2,r.growth?10:1);
       if(r.growth) {
         cultivate(engine,r,reverse);

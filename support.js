@@ -629,6 +629,48 @@
       if (down && here < body.mass + body.load - 0.001 && lower <= body.mass + body.load + 0.001) return 1;
       return 0;
     }
+    releaseBed(body) {
+      const e=this.e,w=e.width,n=e.cells.length,faces=new Set(),contacts=[];
+      for(const i of body.bottom){
+        const j=i+w;
+        if(j>=n)return;
+        if(this.owns(body,this.labels[j]))continue;
+        faces.add(j);
+        const id=e.cells[j],p=e.materialProperties[id];
+        if(!id||p.transport==='gas'||p.transport==='liquid')continue;
+        if(!p.bearingStrength)return;
+        contacts.push(j);
+      }
+      if(!contacts.length)return;
+      const pressure=(body.mass+body.load)/contacts.length;
+      for(const start of contacts){
+        const id=e.cells[start],strength=e.materialProperties[id].bearingStrength;
+        if(!strength||pressure<=strength)continue;
+        // Expel loose grains along a connected path to an actual free shoulder.
+        // Previously cleared leading cells must stay clear for the upcoming translation.
+        const queue=[start],parents=new Map([[start,-1]]);
+        const limit=Math.min(42,Math.max(2,Math.ceil(pressure/strength)*2));
+        const x=start%w,y=Math.floor(start/w);
+        let exit=-1;
+        for(let k=0;k<queue.length && exit<0;k++){
+          const at=queue[k];
+          for(const dir of ((e.tick+x)&1?[0,1,3,2]:[1,0,3,2])){
+            const j=e.neighbor(at,dir);
+            if(j<0||parents.has(j)||this.owns(body,this.labels[j])||body.cargo?.has(j)||e.occupiedSurface?.[j])continue;
+            const dy=Math.floor(j/w)-y;
+            if(Math.abs(j%w-x)>limit || dy < -2 || dy>Math.min(5,limit))continue;
+            const cell=e.cells[j],phase=this.motion[cell];
+            // A long chain may borrow an air vacancy. A water parcel may only
+            // trade places with its touching grain, never cross a whole snow bank.
+            if((!cell||phase===GAS||(phase===LIQUID && at===start)) && !faces.has(j)){
+              parents.set(j,at);exit=j;break;
+            }
+            if(cell===id){parents.set(j,at);queue.push(j);}
+          }
+        }
+        for(let j=exit;j>=0 && parents.get(j)>=0;){const prior=parents.get(j);e.swap(prior,j);j=prior;}
+      }
+    }
     translate(body, dir) {
       const e = this.e,
         members = body.members,
@@ -665,6 +707,7 @@
         if(grainMoves.length){this.liquidTick.fill(0);this.lakes=[];}
         return false;
       }
+      if(wet && dir>0)for(const i of body.bottom)if(window.MatterSim.isAqueousWater(e.cells[i+w]))e.fluids.impact(i+w,i);
       for(const [a,b] of grainMoves)e.swap(a,b);
       for (const i of members) this.labels[i] = 0;
       this.moving = true;
@@ -735,6 +778,7 @@
       const moving = this.loadedBodies();
       moving.sort((a, b) => b.members.at(-1) - a.members.at(-1));
       for (const body of moving) {
+        this.releaseBed(body);
         const dir = this.inspect(body);
         if (!dir) continue;
         const moved=this.translate(body, dir);

@@ -1,5 +1,5 @@
 /* Inspect a copy of the most recent recorded world or a specified capture ID.
-   Usage: node tools/inspect_capture.cjs [ID] [--at X Y] [--steps N] [--records DIR] [--current]
+   Usage: node tools/inspect_capture.cjs [ID] [--at X Y] [--material ID] [--steps N] [--records DIR] [--current]
 */
 'use strict';
 const fs = require('node:fs'),
@@ -7,11 +7,13 @@ const fs = require('node:fs'),
 let directory = path.join(__dirname, '..', 'local-data', 'captures'),
   id = null,
   at = null,
+  material = null,
   current = false,
   steps = 0;
 const args = process.argv.slice(2);
 for (let k = 0; k < args.length; k++) {
   if (args[k] === '--at') at = [Number(args[++k]), Number(args[++k])];
+  else if (args[k] === '--material') material = Number(args[++k]);
   else if (args[k] === '--steps') steps = Number(args[++k]);
   else if (args[k] === '--records') directory = path.resolve(args[++k]);
   else if (args[k] === '--current') current = true;
@@ -89,6 +91,8 @@ const sample = (x, y) => {
     x,
     y,
     id: v.id,
+    frontId: v.frontId ?? v.id,
+    organism: v.organism ?? null,
     name: v.material.name,
     temperature: v.temperature,
     moisture: v.moisture,
@@ -107,6 +111,15 @@ const sample = (x, y) => {
   };
 };
 const renders = path.join(dir, 'screen.png');
+let inventory;
+if(material!==null){
+  if(!Number.isInteger(material)||!window.MatterSim.elements[material])throw new Error('物质编号无效');
+  let count=0,sumY=0,top=e.height,bottom=-1;
+  for(let i=0;i<e.cells.length;i++)if(e.cells[i]===material){
+    const y=Math.floor(i/e.width);count++;sumY+=y;top=Math.min(top,y);bottom=Math.max(bottom,y);
+  }
+  inventory={id:material,count,meanY:count?sumY/count:null,top:count?top:null,bottom:count?bottom:null};
+}
 console.log(
   JSON.stringify(
     {
@@ -117,6 +130,7 @@ console.log(
       analyzedBuild: versionOf(runtime),
       savedTick: note.tick,
       inspectedTick: e.tick,
+      inventory,
       pausedAtCapture: !note.ui.playing,
       tool: note.ui.tool,
       selected: note.ui.material,

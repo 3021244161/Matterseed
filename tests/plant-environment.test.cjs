@@ -42,6 +42,7 @@ const advance = (e, n) => {
   for (let t = 0; t < n; t++) e.step();
 };
 const describe = (e, i = root) => window.MatterBotany.describe(e, i);
+const mature = (e, kind) => [...e.vegetation.groups.values()].some(p=>p.kind===kind && p.mature);
 function coldFrame(e, temp) {
   e.temperature.fill(temp);
   window.MatterThermal.rebuild(e);
@@ -79,12 +80,12 @@ function replaceBed(e, id) {
 test('a rooted mature flower lives beside water; real shade accumulates reversible stress and sustained shade kills it', () => {
   const e = garden({ water: true });
   advance(e, 900);
-  assert.equal(e.sample(x, y - 2), flower);
+  assert.equal(e.vegetation.organ[root-5*w], flower);
   assert.equal(describe(e).stress, 0);
   roof(e, true);
   advance(e, 72);
   const stressed = describe(e),
-    crown = describe(e, root - 2 * w);
+    crown = describe(e, root - 5 * w);
   assert.ok(stressed.stress > 0 && stressed.stress < 224);
   assert.equal(crown.root, root);
   assert.equal(crown.stress, stressed.stress);
@@ -92,11 +93,11 @@ test('a rooted mature flower lives beside water; real shade accumulates reversib
   roof(e, false);
   advance(e, 108);
   assert.equal(describe(e).stress, 0);
-  assert.equal(e.sample(x, y - 2), flower);
+  assert.equal(e.vegetation.organ[root-5*w], flower);
   roof(e, true);
   advance(e, 380);
-  assert.equal(e.cells.includes(flower), false);
-  assert.ok(e.cells.includes(rotten));
+  assert.equal(mature(e,flower), false);
+  assert.ok(e.cells.includes(litter));
   assert.ok(e.cells.includes(litter));
 });
 test('the mature plant uses moisture in its real bed and suffers persistent substrate loss', () => {
@@ -108,30 +109,30 @@ test('the mature plant uses moisture in its real bed and suffers persistent subs
   replaceBed(dry, loam);
   advance(dry, 190);
   assert.equal(describe(dry).stress, 0);
-  assert.ok(dry.cells.includes(flower));
+  assert.ok(mature(dry,flower));
   replaceBed(dry, 4);
   advance(dry, 440);
-  assert.equal(dry.cells.includes(flower), false);
+  assert.equal(mature(dry,flower), false);
   const cut = garden({ water: true });
   cut.rules.gravity = 0;
   replaceBed(cut, 0);
   advance(cut, 48);
   assert.match(describe(cut).reason, /基质/);
   advance(cut, 180);
-  assert.equal(cut.cells.includes(flower), false);
-  assert.ok(cut.cells.includes(rotten));
+  assert.equal(mature(cut,flower), false);
+  assert.ok(cut.cells.includes(litter));
   const severed = garden();
   severed.rules.gravity = 0;
   severed.paint(x, y, 0, 0, 'erase');
   advance(severed, 220);
-  assert.equal(severed.cells.includes(flower), false);
-  assert.ok(severed.cells.includes(rotten));
+  assert.equal(mature(severed,flower), false);
+  assert.equal(severed.vegetation.describe(root),null);
   const reserve = garden(),
     initial = reserve.moisture[root + w];
   advance(reserve, 1700);
   assert.ok(reserve.moisture[root + w] < initial);
   assert.equal(
-    reserve.cells.includes(flower),
+    mature(reserve,flower),
     false,
     'an isolated fertile cell does not supply water indefinitely',
   );
@@ -140,18 +141,18 @@ test('freshwater plants lose their habitat when drained and dark-adapted fungi s
   const pond = garden({ bed: 2, brush: 122 });
   advance(pond, 450);
   assert.equal(describe(pond).stress, 0);
-  assert.ok(pond.cells.includes(122));
+  assert.ok(mature(pond,122));
   replaceBed(pond, loam);
   advance(pond, 80);
   assert.match(describe(pond).reason, /淡水/);
   assert.ok(describe(pond).stress > 0);
   advance(pond, 250);
-  assert.equal(pond.cells.includes(122), false);
+  assert.equal(mature(pond,122), false);
   const fungus = garden({ bed: 15, water: true, dark: true, brush: 42 });
   advance(fungus, 800);
   assert.equal(fungus.light[root], 0);
   assert.equal(describe(fungus).stress, 0);
-  assert.ok(fungus.cells.includes(43));
+  assert.ok(mature(fungus,43));
   replaceBed(fungus, stone);
   advance(fungus, 300);
   assert.ok(fungus.cells.includes(41));
@@ -162,7 +163,7 @@ test('freshwater plants lose their habitat when drained and dark-adapted fungi s
   advance(kelp, 80);
   assert.match(describe(kelp).reason, /盐水/);
   advance(kelp, 250);
-  assert.equal(kelp.cells.includes(124), false);
+  assert.equal(mature(kelp,124), false);
 });
 test('a brief chill is reversible; sustained lethal heat or cold kills both cultivated tissue and native leaves', () => {
   const short = garden({ water: true });
@@ -172,7 +173,7 @@ test('a brief chill is reversible; sustained lethal heat or cold kills both cult
   coldFrame(short, 20);
   advance(short, 110);
   assert.equal(describe(short).stress, 0);
-  assert.ok(short.cells.includes(flower));
+  assert.ok(mature(short,flower));
   for (const temp of [-32, 75]) {
     const e = garden();
     e.rules.gravity = 0;
@@ -185,10 +186,10 @@ test('a brief chill is reversible; sustained lethal heat or cold kills both cult
       coldFrame(e, temp);
       advance(e, 4);
     }
-    assert.ok(e.cells.includes(rotten));
+    assert.ok(e.cells.includes(litter));
     assert.ok(e.cells.includes(litter));
     assert.equal(e.cells[at], litter);
-    assert.equal(e.cells.includes(flower), false);
+    assert.equal(mature(e,flower), false);
   }
 });
 test('a checkpoint under stress preserves the remaining time to recovery or death', () => {
@@ -205,41 +206,38 @@ test('a checkpoint under stress preserves the remaining time to recovery or deat
 });
 test('a water-covered living crown still belongs to its root and withers without deleting its covering water', () => {
   const e = garden({ water: true }),
-    crown = root - w * 2;
+    crown = root - w * 5;
   e.rules.gravity = 0;
-  e.paint(x, y - 2, 0, 2);
+  e.paint(x, y - 5, 0, 2);
   assert.equal(e.cells[crown], 2);
-  assert.equal(e.foliage.at(crown).id, flower);
+  assert.equal(e.vegetation.organ[crown], flower);
   const volume = e.cells.filter((id) => id === 2).length;
   assert.equal(describe(e, crown).root, root);
   roof(e, true);
   advance(e, 96);
   assert.ok(describe(e, crown).stress > 0);
   advance(e, 300);
-  assert.equal(e.foliage.at(crown).id, litter);
+  assert.equal(e.vegetation.organ[crown], 0);
   assert.equal(e.cells[crown], 2);
   assert.equal(e.cells.filter((id) => id === 2).length, volume);
   e.write(crown, 0);
-  assert.equal(e.cells[crown], litter);
+  assert.equal(e.cells[crown], 0);
 });
 
 test('a living shoot flowers beneath its covering water and preserves both layers',()=>{
-  const e=garden({water:true,steps:60}),crown=root-w*2;
-  assert.equal(e.cells[crown],leaf);
-  e.rules.gravity=0;
-  e.paint(x,y-2,0,2);
+  const e=garden({water:true,steps:32}),crown=root-w*5;
+  e.rules.gravity=0;e.write(crown,2);
   const volume=e.cells.filter(id=>id===2).length;
-  advance(e,64);
-  assert.equal(e.cells[crown],2);assert.equal(e.foliage.at(crown).id,flower);
+  advance(e,60);
+  assert.equal(e.cells[crown],2);assert.equal(e.vegetation.organ[crown],flower);
   assert.equal(e.cells.filter(id=>id===2).length,volume);
   assert.equal(describe(e,crown).stage,'成熟');
 });
 test('a whole native valley remains intact at its ordinary climate; growth pause still exposes foliage to damaging temperatures', (t) => {
   const s = window.MatterLandscape.generate('valley'),
     e = new Engine(document.createElement('canvas'), s);
-  const livingLeaves = () =>
-    e.cells.filter((id) => id === leaf).length +
-    [...e.foliage.layers.values()].filter((p) => p.id === leaf).length;
+  const livingLeaves = () => [...e.vegetation.groups.values()].reduce((n,p)=>
+    n+e.vegetation.pixels(p).filter(row=>row[2]===leaf).length,0);
   const leafCount = livingLeaves();
   const started = performance.now();
   e.rules.growth = 0;
@@ -249,28 +247,23 @@ test('a whole native valley remains intact at its ordinary climate; growth pause
   t.diagnostic(
     '416×232 native valley: 420 normal-climate steps in ' + Math.round(performance.now() - started) + ' ms',
   );
-  const i = e.cells.indexOf(flower);
+  const i = e.vegetation.organ.indexOf(flower);
   assert.ok(i >= 0);
   // Keep a small real cold patch supplied for the duration of the frost.
   for (let n = 0; n < 85; n++) {
     e.paint(i % e.width, Math.floor(i / e.width), 3, 0, 'cool');
     e.step();
   }
-  assert.notEqual(e.cells[i], flower);
+  assert.notEqual(e.vegetation.organ[i], flower);
 });
 
 test('a new leaf grows into already occupied water without displacing the water parcel',()=>{
-  const e=garden({water:true,steps:32});
-  e.rules.gravity=0;
-  const crown=root-2*w;
-  assert.equal(e.cells[crown],0);
-  e.write(crown,2);
+  const e=garden({water:true,steps:18});e.rules.gravity=0;
+  const crown=root-w*5;e.write(crown,2);
   const color=e.colors[crown],volume=e.cells.filter(id=>id===2).length;
-  advance(e,12);
-  assert.equal(e.cells[crown],2);
-  assert.equal(e.colors[crown],color);
-  assert.equal(e.foliage.at(crown).id,leaf);
-  advance(e,40);
-  assert.equal(e.foliage.at(crown).id,flower);
+  assert.equal(e.vegetation.organ[crown],0);
+  advance(e,56);
+  assert.equal(e.cells[crown],2);assert.equal(e.colors[crown],color);
+  assert.equal(e.vegetation.organ[crown],flower);
   assert.equal(e.cells.filter(id=>id===2).length,volume);
 });

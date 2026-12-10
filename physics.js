@@ -46,6 +46,8 @@
         surfaceRun: id === 1 || id === 135 ? 2 : 1,
         dryDrop: id === 22 ? 2 : 1,
         wetDrop: has([4, 22, 37], id) ? 2 : 1,
+        bearingStrength: id===17 || id===143 || id===144 ? 4 : id===1 || id===135 ? 24 : 0,
+        porousSnow: id===17 || id===143 || id===144,
         viscosity: !fluid ? 0 : id === 9 ? 0.87 : id === 15 ? 0.92 : oil ? 0.4 : water ? 0.06 : 0.57,
         spawnTemperature,
         // World-field deltas already on disk use 1300 for material 34.
@@ -273,6 +275,7 @@
     }
   }
   function updateLight(e) {
+    e.vegetation?.index();
     let changed = false;
     const { cells, light, width, materialProperties: props } = e;
     const daylight = e.rules.weather === 'rain' ? 60 : e.rules.weather === 'snow' ? 78 : 100;
@@ -283,9 +286,11 @@
       changed = true;
       e.columnDaylight[x] = incident;
       e.lightDirty[x] = 0;
+      let canopy=1;
       for (let i = x; i < cells.length; i += width) {
         const p = props[cells[i]];
-        e.skyLight[i] = incident;
+        e.skyLight[i] = Math.round(incident*canopy);
+        if(e.vegetation?.organ[i])canopy=Math.max(.42,canopy*.95);
         incident = Math.round(incident * p.transmission);
         const leaf = e.foliage?.layers.size && e.foliage.at(i);
         if (leaf) incident = Math.round(incident * props[leaf.id].transmission);

@@ -109,7 +109,7 @@ test('a soil column weighs down floating timber and breaks through a single floa
   assert.ok(deepest>=unloaded+3,'a granular load must be carried by the actual raft');
   assert.equal(indices(e,37).length,deposited);
 
-  const c=world(25,32);
+  const c=world(25,32);c.rules.growth=0; // Isolate the floating seed from germination on the newly arriving loam.
   for(let y=0;y<c.height;y++)for(const x of [11,13])c.paint(x,y,0,201);
   for(let y=16;y<c.height;y++)c.paint(12,y,0,2);
   c.paint(12,14,0,113);run(c,25);

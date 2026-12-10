@@ -17,6 +17,7 @@
       this.pass = 0;
       this.component = 0;
       this.rafts = [];
+      this.ripples = [];
       this.brineFront=[];
       this.nextBrineFront=[];
       this.brineQueued=new Uint8Array(engine.cells.length);
@@ -98,6 +99,41 @@
       );
     }
 
+    raftGrain(id, liquid) {
+      return !this.engine.materialProperties[id].porousSnow && this.lighterGrain(id,liquid);
+    }
+    porePhase(i) {
+      const w=this.engine.width;
+      const h=Math.imul(i%w+1,0x45d9f3b)^Math.imul((Math.floor(i/w)>>2)+1,0x27d4eb2d);
+      return (h^(h>>>16))&3;
+    }
+
+    // Look for a real lateral escape from the contact face. The pressure is
+    // distributed over the load's feet; an enclosed bed has no outlet.
+    yieldPath(i,pressure,blocked) {
+      const e=this.engine, id=e.cells[i], strength=e.materialProperties[id]?.bearingStrength;
+      if(!strength || pressure<=strength || !e.rules.gravity)return null;
+      const x=i%e.width,w=e.width,limit=Math.min(w-1,Math.max(2,Math.ceil(pressure/strength)*2));
+      const first=(i+e.tick)%2?1:-1;
+      for(let d=1;d<=limit;d++)for(const dir of [first,-first]){
+        if(x+dir*d<0||x+dir*d>=w)continue;
+        const target=i+dir*d, phase=e.materialProperties[e.cells[target]].transport;
+        if((phase!=='gas' && phase!=='liquid') || (phase==='liquid' && d>1) ||
+            e.occupiedSurface?.[target] || blocked?.(target))continue;
+        const path=[i];
+        for(let k=1;k<=d;k++){
+          const j=i+k*dir;
+          if((k<d && e.cells[j]!==id)||e.occupiedSurface?.[j]||blocked?.(j))break;
+          path.push(j);
+        }
+        if(path.length===d+1)return path;
+      }
+      return null;
+    }
+    shiftPath(path,exchange) {
+      for(let k=path.length-1;k>0;k--)exchange(path[k-1],path[k]);
+    }
+
     pressSurface(x, y, mass) {
       const e = this.engine,
         w = e.width,
@@ -112,6 +148,12 @@
         return result;
       }
       if (this.motion[cells[start]] !== POWDER) return result;
+      const yieldPath=this.yieldPath(start,mass);
+      if(yieldPath){
+        this.shiftPath(yieldPath,(a,b)=>e.swap(a,b));
+        result.passable=true;result.moved=yieldPath.length-1;
+        return result;
+      }
 
       // Inspect the actual column under the footprint. Material in neighboring
       // columns supports its own load; a broad sheet is not a rigid platform.
@@ -347,6 +389,10 @@
         e.materialProperties[liquid].density <= e.materialProperties[id].density
       )
         return false;
+      if(e.materialProperties[id].porousSnow && isAqueousWater(liquid)){
+        // Water owns the adjacent pore exchange. It cannot reappear on top via the raft solver.
+        e.active[above]=1;e.hasWork=true;return false;
+      }
       // A narrow free jet has no hydrostatic water column on its sides. It
       // passes a fleck downward; buoyancy must not carry seeds up a waterfall.
       const x = above % w;
@@ -368,7 +414,7 @@
       if (!supported) return false;
       // A porous mat can retain a liquid pocket beneath a dry surface grain.
       // A lone submerged grain has no such load and rises to the free surface.
-      if (this.motion[id] === POWDER && above >= w && this.lighterGrain(e.cells[above - w], liquid)) {
+      if (this.raftGrain(id,liquid) && above >= w && this.raftGrain(e.cells[above - w], liquid)) {
         this.rafts.push(above);
         return false;
       }
@@ -409,11 +455,47 @@
         this.deflectedOwner = e.cells;
       }
       const carried = this.deflected[from] === tick;
+      if(to-from>=e.width-1 && e.cells[from] && !isAqueousWater(e.cells[from]) && this.motion[e.cells[from]]!==GAS){
+        if(isAqueousWater(old))this.impact(to,from);
+        else if(!old && to+e.width<e.cells.length && isAqueousWater(e.cells[to+e.width]))this.impact(to+e.width);
+      }else if(to-from>=e.width-1 && isAqueousWater(e.cells[from]) && !old &&
+          to+e.width<e.cells.length && isAqueousWater(e.cells[to+e.width]))this.impact(to+e.width);
       e.swap(from, to);
       // A real lower-density parcel is not a vacancy: the next row cannot
       // immediately displace this same steam/flame/oil parcel again.
       this.deflected[from] = old ? tick : 0;
       this.deflected[to] = carried ? tick : 0;
+    }
+    impact(i,from=-1) {
+      const e=this.engine,w=e.width,x=i%w;
+      const open=j=>isAqueousWater(e.cells[j]) && (j<w || !e.cells[j-w] || e.materialProperties[e.cells[j-w]].transport==='gas');
+      if(!((x>0 && open(i-1))||(x+1<w && open(i+1))))return;
+      // Keep sources on the exposed face of the liquid. A submerged exchange is not a splash.
+      if(i>=w && i-w!==from && e.cells[i-w] && e.materialProperties[e.cells[i-w]].transport!=='gas')return;
+      if(this.ripples.some(([j,t])=>e.tick-t<5 && Math.abs(j%w-x)<5 && Math.abs(Math.floor(j/w)-Math.floor(i/w))<=1))return;
+      if(this.ripples.length>=96)this.ripples.shift();
+      this.ripples.push([i,e.tick]);
+    }
+    drawRipples(pixels,tint) {
+      const e=this.engine,w=e.width;
+      for(const [site,birth] of this.ripples){
+        const age=(e.tick-birth)>>>0;if(age>=16)continue;
+        const reach=1+Math.floor(age/3),sx=site%w,sy=Math.floor(site/w);
+        for(const dir of [-1,1]){
+          let y=sy;
+          for(let k=1;k<=reach;k++){
+            const x=sx+dir*k;if(x<0||x>=w)break;
+            let hit=-1;
+            for(const dy of [0,1,-1]){
+              const yy=y+dy;if(yy<0||yy>=e.height)continue;
+              const i=yy*w+x;
+              if(isAqueousWater(e.cells[i]) && (i<w || !e.cells[i-w])){hit=i;y=yy;break;}
+            }
+            if(hit<0)break;
+            if(k===reach)pixels[hit]=tint(pixels[hit],30-age);
+          }
+        }
+      }
     }
 
     flow(index, id, side) {
@@ -422,8 +504,25 @@
         w = e.width;
       const x = index % w,
         below = index + w;
+      if(isAqueousWater(id) && below<cells.length && e.materialProperties[cells[below]].porousSnow &&
+          !e.occupiedSurface?.[below]){
+        if(((e.tick+this.porePhase(index))&3)===0){this.kineticSwap(index,below);return true;}
+        e.retryContact=true;
+      }
       if (this.motion[id] === POWDER) {
         if (this.rise(index, id)) return true;
+        if(below<cells.length && e.materialProperties[cells[below]].bearingStrength &&
+            e.materialProperties[id].density>e.materialProperties[cells[below]].density && !e.occupiedSurface?.[below]){
+          let pressure=e.materialProperties[id].density;
+          for(let j=index-w;j>=0 && this.motion[cells[j]]===POWDER && cells[j]===id;j-=w)pressure+=e.materialProperties[id].density;
+          const path=this.yieldPath(below,pressure);
+          if(path){
+            this.shiftPath(path,(a,b)=>e.swap(a,b));this.kineticSwap(index,below);return true;
+          }
+          if(e.materialProperties[cells[below]].porousSnow && pressure>e.materialProperties[cells[below]].bearingStrength){
+            this.kineticSwap(index,below);return true;
+          }
+        }
         if (
           below < cells.length &&
           e.support?.isLooseDeposit(id) &&
@@ -460,7 +559,7 @@
         if (
           below < cells.length &&
           this.motion[cells[below]] === LIQUID &&
-          this.lighterGrain(id, cells[below])
+          this.raftGrain(id, cells[below])
         ) {
           this.rafts.push(below);
         }
@@ -709,6 +808,7 @@
       }
       const initial = path[0],
         destination = path[boundary];
+      if(isAqueousWater(id))e.vegetation.wetContact(destination);
       e.wake(initial);
       e.wake(destination);
       e.lightDirty[initial % e.width] = e.lightDirty[destination % e.width] = 1;
@@ -969,7 +1069,7 @@
           for (let d = 0; d < 4; d++) {
             const n = e.neighbor(at, d);
             if (n < 0 || seen[n] === pass) continue;
-            if (cells[n] === liquid || this.lighterGrain(cells[n], liquid)) {
+            if (cells[n] === liquid || this.raftGrain(cells[n], liquid)) {
               seen[n] = pass;
               queue[tail++] = n;
             }

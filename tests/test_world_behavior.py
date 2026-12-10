@@ -138,11 +138,18 @@ class WorldBehavior(unittest.TestCase):
 
     def test_a_single_submerged_willow_propagule_rises_to_the_lake_surface(self):
         self.ui.new(preset="hanging",name="水下一粒柳种")
-        baseline=self.export()
+        baseline_seed=self.actual_seed()
+        baseline=browser_checks.decode_cells(baseline_seed["engine"])
         x,y=196,190
         surface=min(yy for yy in range(150,210) if baseline[yy*416+x]==2)
-        window=lambda grid:set((xx,yy) for xx,yy in cell_positions(grid,416,material=7)
-                               if 110<=xx<=300 and yy>=145)
+        def willow(seed):
+            # Native flowers can release other real seeds during this same water treatment.
+            indices=self.pg.evaluate("""s=>{
+                const e=new MatterSim.Engine(document.createElement('canvas'),MatterLandscape.generate(s.biome,416,232,s.seed));
+                e.restore(s.engine);
+                return Array.from(e.cells.keys()).filter(i=>e.cells[i]===7 && e.plantKind[i]===113);
+            }""",seed)
+            return {(i%416,i//416) for i in indices if 110<=i%416<=300 and i//416>=145}
         self.pg.locator("#brush-size").fill("3")
         self.ui.click('[data-tool="erase"]')
         self.ui.point(x,y)
@@ -160,12 +167,13 @@ class WorldBehavior(unittest.TestCase):
         self.ui.click('[data-material="2"]')
         for dx,dy in arms:
             self.ui.point(x+dx,y+dy)
-        inserted=self.export()
-        self.assertEqual(window(inserted)-window(baseline),{(x,y)})
+        planted=self.actual_seed()
+        inserted=browser_checks.decode_cells(planted["engine"])
+        self.assertEqual(willow(planted)-willow(baseline_seed),{(x,y)})
         self.steps(60)
         result=self.actual_seed()
         settled=browser_checks.decode_cells(result["engine"])
-        added=window(settled)-window(baseline)
+        added=willow(result)-willow(baseline_seed)
         self.assertEqual(len(added),1)
         self.assertLessEqual(next(iter(added))[1],surface+1)
         self.assert_lake_water_accounted(inserted,settled,result["discoveries"])
@@ -339,14 +347,14 @@ class WorldBehavior(unittest.TestCase):
         self.ui.new(preset="hanging",name="真树浇水对照")
         if slab:
             self.pg.locator("#brush-size").fill("1")
-            self.ui.click(f'[data-material="{browser_checks.construction_material(self.pg)}"]')
+            self.ui.click('[data-material="201"]')  # Independent fixed control, with no bearing from the canopy.
             self.stroke(42,48,91,48)
             self.steps(25)
-        original=self.export()
+        native=browser_checks.native_tissue(self.actual_seed()["engine"])
         self.pg.locator("#brush-size").fill("5")
         self.deposit(2,60,35)
-        return {i:original[i] for y in range(48,74) for x in range(42,91)
-                for i in [416*y+x] if original[i] in (8,38)}
+        return {i:native[i] for y in range(48,74) for x in range(42,91)
+                for i in [416*y+x] if native.get(i) in (8,38)}
 
     def actual_seed(self):
         seed=self.ui.snapshot()
@@ -516,7 +524,7 @@ class WorldBehavior(unittest.TestCase):
                     self.steps(t-last);last=t
                     saved=self.actual_seed()["engine"]
                     cells=browser_checks.decode_cells(saved)
-                    layer={row[0]:row[1] for row in saved["foliage"]}
+                    layer=browser_checks.native_tissue(saved)
                     # Match each pre-existing leaf or flower at its original coordinate.
                     # A water pixel temporarily hiding a living leaf is not erosion.
                     self.assertTrue(all(layer.get(i,cells[i])==leaf for i,leaf in leaves.items()))
@@ -537,9 +545,8 @@ class WorldBehavior(unittest.TestCase):
         wet=self.actual_seed()
         expected=wet["engine"]
         cells=browser_checks.decode_cells(expected)
-        chosen=next(row for row in expected["foliage"]
-                    if row[0] in leaves and row[1]==8 and cells[row[0]]==2 and 56<=row[0]%416<=64)
-        i=chosen[0];x,y=i%416,i//416
+        native=browser_checks.native_tissue(expected)
+        i=next(i for i in leaves if native.get(i)==8 and cells[i]==2 and 56<=i%416<=64);x,y=i%416,i//416
         self.ui.click('[data-tool="probe"]');self.ui.point(x,y)
         self.assertIn("水",self.pg.locator("#dialog-title").inner_text())
         probe=self.pg.locator("#dialog-content").inner_text()
@@ -552,14 +559,15 @@ class WorldBehavior(unittest.TestCase):
         self.ui.point(x,y)
         removed=self.actual_seed()["engine"]
         self.assertEqual(browser_checks.decode_cells(removed)[i],2)
-        self.assertNotIn(i,{row[0] for row in removed["foliage"]})
+        self.assertNotIn(i,browser_checks.native_tissue(removed))
         self.ui.click("#undo")
         recovered=self.actual_seed()["engine"]
-        self.assertEqual(recovered["foliage"],expected["foliage"])
+        self.assertEqual(recovered["vegetation"],expected["vegetation"])
         self.pg.select_option("#erase-layer","matter")
         self.ui.point(x,y)
         removed_water=self.actual_seed()["engine"]
-        self.assertEqual(browser_checks.decode_cells(removed_water)[i],8)
+        self.assertEqual(browser_checks.decode_cells(removed_water)[i],0)
+        self.assertEqual(browser_checks.native_tissue(removed_water)[i],8)
         self.assertNotIn(i,{row[0] for row in removed_water["foliage"]})
         self.ui.click("#undo")
         self.steps(26)

@@ -25,6 +25,15 @@ def plants(seed):
     out={i:cell for i,cell in enumerate(cells) if cell in visible}
     for row in seed["engine"]["foliage"]:
         if row[1] in visible:out[row[0]]=row[1]
+    if "vegetation" in seed["engine"]:
+        for plant in seed["engine"]["vegetation"]["groups"]:
+            if plant["art"]:
+                for dx,dy,kind,_ in plant["art"]:
+                    x,y=plant["x"]+dx,plant["y"]+dy
+                    if 0<=x<416 and 0<=y<232 and kind in visible and (dy+512)*1024+dx+512 not in plant["cuts"]:
+                        out[y*416+x]=kind
+            elif plant["mature"] and plant["kind"] in visible:
+                out[plant["y"]*416+plant["x"]]=plant["kind"]
     return out
 
 
@@ -130,10 +139,11 @@ class PollutionSoilAcceptance(unittest.TestCase):
         self.material(19,2)
         self.p.stroke(176,231,176,184);self.p.stroke(226,231,226,184)
         self.material(37,4);self.p.stroke(180,229,222,229)
-        self.material(38,5);self.u.point(201,204)
+        self.material(38,5)
+        for x in (197,200,203,206):self.u.point(x,204)
         self.p.steps(140)
         bed=self.checkpoint()
-        self.assertGreaterEqual(matter(bed).count(38),2,"the exposure starts with living flowers")
+        self.assertGreaterEqual(harness.mature_plants(bed["engine"],38),2,"the exposure starts with living flowers")
         return bed
 
     def expose(self,bed,id,r,pulses,x=201):
@@ -178,15 +188,15 @@ class PollutionSoilAcceptance(unittest.TestCase):
               }
               if(id===2||id===35)r.water=Math.max(r.water,v);
               if(id===5)r.wood=Math.max(r.wood,v);
-              const leaf=under?.id||id;
+              const leaf=e.vegetation?.organ[i]||under?.id||id;
               if([8,18,38,39].includes(leaf)){
-                const coat=under?under.oilResidue:v;
-                r.leaf=Math.max(r.leaf,coat||0);r.leafStress=Math.max(r.leafStress,under?.plantStress||e.plantStress[i]);
+                const coat=e.vegetation?.films.get(i)?.oilResidue??(under?under.oilResidue:v);
+                r.leaf=Math.max(r.leaf,coat||0);r.leafStress=Math.max(r.leafStress,e.vegetation?.at(i)?.stress||under?.plantStress||e.plantStress[i]);
                 if(coat>0)r.liveCoated++;
               }
             }
             for(const v of e.oilResidue)r.total+=v;
-            for(const cover of e.foliage.layers.values())r.total+=cover.oilResidue||0;
+            for(const cover of [...e.foliage.layers.values(),...(e.vegetation?.films.values()||[])])r.total+=cover.oilResidue||0;
             return r;
         }""",[seed,roi])
 
@@ -367,10 +377,10 @@ class PollutionSoilAcceptance(unittest.TestCase):
             shore=self.deposits(s,(40,96,82,103))
             history.append({"tick":s["engine"]["tick"],"canopy":canopy,"bank":shore})
             if picked is None:
-                leaf=next((r for r in s["engine"]["foliage"]
-                           if r[1] in (8,38) and g[r[0]]==11 and len(r)>=16 and r[-1]>0
-                           and 45<=r[0]%416<=89 and 49<=r[0]//416<=74),None)
-                if leaf and canopy["leaf"]>0:picked=(s,leaf[0])
+                native=harness.native_tissue(s["engine"])
+                leaf=next((i for i,units in s["engine"]["vegetation"]["films"] if units>0
+                           and g[i]==11 and native.get(i) in (8,38) and 45<=i%416<=89 and 49<=i//416<=74),None)
+                if leaf is not None and canopy["leaf"]>0:picked=(s,leaf)
         self.write_audit("native",history)
         self.assertGreater(max(v["canopy"]["leaf"] for v in history),0)
         self.assertGreater(max(v["bank"]["soil"] for v in history),0)
@@ -380,7 +390,8 @@ class PollutionSoilAcceptance(unittest.TestCase):
         self.p.restore_player_seed(before)
         self.erase(1);self.u.point(x,y)
         cleaned=self.checkpoint();g=matter(cleaned)
-        self.assertIn(g[i],(8,38))
+        self.assertEqual(g[i],0)
+        self.assertIn(harness.native_tissue(cleaned["engine"])[i],(8,38))
         residue=self.deposits(cleaned,(x,x,y,y))["leaf"]
         self.assertGreater(residue,0,"removing free oil must not wash the underlying leaf")
         self.u.click('[data-tool="probe"]');self.u.point(x,y)

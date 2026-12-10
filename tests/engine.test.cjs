@@ -76,15 +76,17 @@ test('identical seeds reproduce scene pixels; the valley retains its bedrock as 
   advance(sim, 600);
   for(const id of [3,4,5,8,14]){
     const layered=[...sim.foliage.layers.values()].filter(leaf=>leaf.id===id).length;
-    assert.equal(sim.cells.filter(v=>v===id).length+layered,scene.cells.filter(v=>v===id).length);
+    assert.equal(sim.cells.filter(v=>v===id).length+layered+[...sim.vegetation.groups.values()].reduce((n,p)=>n+sim.vegetation.pixels(p).filter(row=>row[2]===id).length,0),scene.cells.filter(v=>v===id).length);
   }
   assert.deepEqual(sim.cells.slice(-sim.width),scene.cells.slice(-sim.width));
   assert.deepEqual(sim.colors.slice(-sim.width),scene.colors.slice(-sim.width));
-  let unchanged=0;
-  for(let i=0;i<sim.cells.length;i++)if(scene.cells[i] && scene.cells[i]===sim.cells[i]&&scene.colors[i]===sim.colors[i])unchanged++;
+  let unchanged=0,terrain=0;
+  for(let i=0;i<sim.cells.length;i++)if(scene.cells[i] && ![5,8,18,38].includes(scene.cells[i])){
+    terrain++;if(scene.cells[i]===sim.cells[i]&&scene.colors[i]===sim.colors[i])unchanged++;
+  }
   // Unsupported native scree is meant to settle; check the distinct mine
   // openings as well as the bulk of the editable landscape.
-  assert.ok(unchanged > scene.cells.filter(Boolean).length * .88);
+  assert.ok(unchanged > terrain * .88);
   for(const [left,right,roof,floor] of [[18,105,169,205],[313,371,178,210]]){
     let initialOpening=0,stillOpen=0;
     for(let y=roof;y<=floor;y++)for(let x=left;x<=right;x++){
@@ -190,7 +192,7 @@ test('pausing growth holds real planted acorns and duckweed, while material proc
   assert.equal(restored.sample(4, 6), 105);
   restored.rules.growth = 1;
   advance(restored, 120);
-  assert.ok(restored.cells.includes(106));
+  assert.ok([...restored.vegetation.groups.values()].some(p=>p.kind===106 && p.mature));
   assert.equal(restored.sample(13, 6), 122);
 });
 
@@ -204,10 +206,10 @@ test('doubled growth shortens the time from sowing to the mature plant', () => {
   }
   const normal = planted(1), fast = planted(2);
   advance(normal,42); advance(fast,42);
-  assert.ok(!normal.cells.includes(106));
-  assert.ok(fast.cells.includes(106));
+  assert.ok(![...normal.vegetation.groups.values()].some(p=>p.kind===106 && p.mature));
+  assert.ok([...fast.vegetation.groups.values()].some(p=>p.kind===106 && p.mature));
   advance(normal,48);
-  assert.ok(normal.cells.includes(106));
+  assert.ok([...normal.vegetation.groups.values()].some(p=>p.kind===106 && p.mature));
 });
 
 test('direct watering stores actual water and seeds during a growth pause', () => {
@@ -222,7 +224,7 @@ test('direct watering stores actual water and seeds during a growth pause', () =
   assert.equal(sim.cells.filter(id => id === 2).length, 1);
   sim.rules.growth = 2;
   advance(sim, 28);
-  assert.ok(sim.cells.includes(8));
+  assert.ok(sim.vegetation.organ.includes(8));
 });
 
 test('floating-island waterfall circulates real lake water and resumes a deterministic branch', () => {
@@ -307,7 +309,7 @@ test('adjacent matter reacts, continuously unlocks repeat attempts and allows mu
   sim.paint(20, 19, 0, 7);
   advance(sim, 100);
   assert.ok(seen.includes('bloom'));
-  assert.ok(sim.cells.includes(38));
+  assert.ok(sim.vegetation.organ.includes(38));
 });
 
 test('cloud, rain and steam form a playable water cycle', () => {

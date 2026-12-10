@@ -49,7 +49,7 @@ const run = (e, n) => {
 };
 const total = (e) =>
   e.oilResidue.reduce((sum, n) => sum + n, 0) +
-  [...e.foliage.layers.values()].reduce((sum, p) => sum + p.oilResidue, 0);
+  [...e.foliage.layers.values(), ...e.vegetation.films.values()].reduce((sum,p)=>sum+p.oilResidue,0);
 function garden() {
   const x = 13,
     y = 15,
@@ -62,24 +62,24 @@ function garden() {
   });
   e.paint(x, y, 0, FLOWER);
   run(e, 96);
-  assert.equal(e.sample(x, y - 2), FLOWER);
-  return { e, x, y, r: y * w + x, c: (y - 2) * w + x };
+  assert.equal(e.vegetation.organ[(y-5)*w+x], FLOWER);
+  return { e, x, y, r: y * w + x, c: (y - 5) * w + x };
 }
 test('a brief oil coating is a finite transfer; multiple freshwater rinses lift residue and restore a viable flower', (t) => {
   const { e, x, y, r, c } = garden();
   e.rules.gravity = 0;
-  e.paint(x, y - 2, 0, OIL);
+  e.paint(x, y - 5, 0, OIL);
   run(e, 12);
   assert.equal(e.cells[c], OIL);
-  let coating = e.foliage.at(c).oilResidue,
+  let coating = e.vegetation.filmAt(c).oilResidue,
     free = e.oilResidue[c];
   assert.ok(coating > 0 && coating < 100 && free < 100);
   assert.equal(total(e) + e.oilWeathered, 100);
   // Collect the remaining free drop. The exposed flower retains its own stain.
   let removed = free;
   e.write(c, 0);
-  assert.equal(e.cells[c], FLOWER);
-  assert.equal(e.oilResidue[c], coating);
+  assert.equal(e.vegetation.organ[c], FLOWER);
+  assert.equal(e.vegetation.filmAt(c).oilResidue, coating);
   let washed = 0;
   for (let n = 0; n < 5; n++) {
     e.write(c, WATER);
@@ -88,12 +88,12 @@ test('a brief oil coating is a finite transfer; multiple freshwater rinses lift 
     e.write(c, 0);
   }
   removed += washed;
-  const after = e.oilResidue[c];
+  const after = e.vegetation.filmAt(c)?.oilResidue||0;
   assert.ok(washed > 0 && after < coating);
   e.rules.gravity = 1;
   run(e, 150);
-  assert.equal(e.cells[c], FLOWER);
-  assert.equal(e.plantStress[r], 0);
+  assert.equal(e.vegetation.organ[c], FLOWER);
+  assert.equal((e.vegetation.at(r)?.stress||0), 0);
   assert.equal(total(e) + e.oilWeathered + removed, 100);
   t.diagnostic(
     JSON.stringify({
@@ -119,14 +119,14 @@ test('a normal-gravity repeated spill harms a mature irrigated flower and its ac
     e.step();
     control.step();
     peakRoot = Math.max(peakRoot, e.oilResidue[r + e.width]);
-    peakLeaf = Math.max(peakLeaf, e.foliage.at(c)?.oilResidue || e.oilResidue[c]);
-    peakStress = Math.max(peakStress, e.plantStress[r]);
-    if (e.plantKind[r] && /油/.test(window.MatterBotany.describe(e, r)?.reason || '')) oilReason = true;
+    peakLeaf = Math.max(peakLeaf, e.vegetation.filmAt(c)?.oilResidue || e.oilResidue[c]);
+    peakStress = Math.max(peakStress, (e.vegetation.at(r)?.stress||0));
+    if (e.vegetation.at(r) && /油/.test(window.MatterBotany.describe(e, r)?.reason || '')) oilReason = true;
   }
   assert.ok(delivered > 20 && peakRoot >= 36 && peakLeaf >= 36 && peakStress >= 100 && oilReason);
-  assert.equal(e.plantKind[r], 0);
-  assert.ok(e.cells.includes(128));
-  assert.equal(control.cells[c], FLOWER);
+  assert.equal(e.vegetation.at(r), undefined);
+  assert.ok(e.cells.includes(40));
+  assert.equal(control.vegetation.organ[c], FLOWER);
   assert.equal(control.plantStress[r], 0);
   assert.equal(total(control), 0);
   assert.equal(total(e) + e.oilWeathered, delivered * 100);
@@ -243,18 +243,18 @@ test('soil-water absorption combines the bound oil in the real mud product, and 
 test('a covered polluted leaf keeps its own dose distinct from its covering fluid across a checkpoint and selective erasure', () => {
   const { e, c, x, y } = garden();
   e.rules.gravity = 0;
-  e.paint(x, y - 2, 0, OIL);
+  e.paint(x, y - 5, 0, OIL);
   run(e, 20);
-  const coat = e.foliage.at(c).oilResidue,
+  const coat = e.vegetation.filmAt(c).oilResidue,
     bulk = e.oilResidue[c],
     snap = e.snapshot();
   assert.ok(coat > 0 && bulk > 0);
   const mirror = garden().e;
   mirror.restore(snap);
-  assert.equal(mirror.foliage.at(c).oilResidue, coat);
+  assert.equal(mirror.vegetation.filmAt(c).oilResidue, coat);
   assert.equal(mirror.oilResidue[c], bulk);
   const before = total(mirror);
-  assert.equal(mirror.paint(x, y - 2, 0, 0, 'erase-plants'), 1);
+  assert.equal(mirror.paint(x, y - 5, 0, 0, 'erase-plants'), 1);
   assert.equal(mirror.cells[c], OIL);
   assert.equal(mirror.oilResidue[c], bulk);
   assert.equal(total(mirror), before - coat);
@@ -284,25 +284,16 @@ test('a continuously oiled native canopy and grassy bank lose actual native tiss
   assert.equal(nuclei.length, 2);
   function watch(a) {
     const dead = { all: 0, canopyOil: 0, bankOil: 0 };
-    const record = (i) => {
-      dead.all++;
-      if (!/油/.test(window.MatterBotany.describe(a, i)?.reason || '')) return;
-      const x = i % a.width,
-        y = Math.floor(i / a.width);
-      if (x >= 15 && x <= 57 && y < 124) dead.canopyOil++;
-      if (x >= 95 && x <= 146 && y >= 135) dead.bankOil++;
-    };
-    const wither = a.foliage.wither.bind(a.foliage),
-      write = a.write.bind(a);
-    a.foliage.wither = (i) => {
-      const p = a.foliage.at(i);
-      if (p && !p.created && (p.id === LEAF || p.id === FLOWER) && p.plantStress >= 224) record(i);
-      return wither(i);
-    };
-    a.write = (i, id, color) => {
-      if (id === LITTER && !a.created[i] && [LEAF, FLOWER].includes(a.cells[i]) && a.plantStress[i] >= 224)
-        record(i);
-      return write(i, id, color);
+    const retire=a.vegetation.retire.bind(a.vegetation);
+    a.vegetation.retire=(p,burnt)=>{
+      if(p.art && p.stress>=224){
+        dead.all++;
+        if(/油/.test(p.cause)){
+          if(p.x>=15 && p.x<=57 && p.kind===111)dead.canopyOil++;
+          if(p.x>=95 && p.x<=146 && p.y>=135)dead.bankOil++;
+        }
+      }
+      return retire(p,burnt);
     };
     return dead;
   }
@@ -322,7 +313,7 @@ test('a continuously oiled native canopy and grassy bank lose actual native tiss
     e.step();
     control.step();
     if (tick % 20 === 0)
-      stain = Math.max(stain, ...[...e.foliage.layers.values()].map((p) => p.oilResidue || 0));
+      stain = Math.max(stain, ...[...e.vegetation.films.values()].map((p) => p.oilResidue || 0));
   }
   assert.ok(added > 40 && stain > 25 && damage.canopyOil > 0 && damage.bankOil > 0);
   assert.equal(baseline.all, 0);
@@ -345,16 +336,15 @@ test('a continuously oiled native canopy and grassy bank lose actual native tiss
 test('rigid movement cannot stack two leaves in a pore: a real oiled floating-island tree saves and replays after its earth shifts', () => {
   const s = window.MatterLandscape.generate('hanging'),
     e = new Engine(document.createElement('canvas'), s);
-  const original = () =>
-    e.cells.filter((id) => id === LEAF || id === FLOWER).length +
-    [...e.foliage.layers.values()].filter((p) => p.id === LEAF || p.id === FLOWER).length;
-  const before = original();
+  const original=()=>[...e.vegetation.groups.values()].filter(p=>p.art).reduce((n,p)=>
+    n+p.art.filter(row=>row[2]===LEAF||row[2]===FLOWER).length,0);
+  const before=original();
   for (let k = 0; k < 8; k++) {
     e.paint(60, 35, 5, OIL);
     for (let j = 0; j < 6; j++) {
       e.step();
       assert.doesNotThrow(() => e.foliage.decode(e.foliage.snapshot(), e.cells));
-      assert.equal(original(), before);
+      assert.equal(original(),before);
     }
   }
   const copy = new Engine(document.createElement('canvas'), s);

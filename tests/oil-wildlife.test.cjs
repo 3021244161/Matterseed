@@ -273,12 +273,12 @@ test('rain rinses a stained leaf into real water and soil; residual plus weather
     return v;
   }
   const rain = garden(),
-    crown = 18 * rain.e.width + 11;
-  rain.e.paint(11, 18, 0, OIL);
+    crown = 15 * rain.e.width + 11;
+  rain.e.paint(11, 15, 0, OIL);
   run(rain.s, 12);
   rain.e.write(crown, 0);
-  const leafId = rain.e.cells[crown],
-    initial = rain.e.oilResidue[crown];
+  const leafId = rain.e.vegetation.organ[crown],
+    initial = rain.e.vegetation.filmAt(crown).oilResidue;
   assert.equal(leafId, 38);
   assert.ok(initial > 10);
   const saved = rain.e.snapshot(),
@@ -296,7 +296,7 @@ test('rain rinses a stained leaf into real water and soil; residual plus weather
       mass += e.oilResidue[i];
       if (e.cells[i] === W) arrived += e.oilResidue[i];
     }
-    for (const p of e.foliage.layers.values()) mass += p.oilResidue;
+    for (const p of [...e.foliage.layers.values(),...e.vegetation.films.values()]) mass += p.oilResidue;
     return { mass, arrived };
   }
   const baseline = inventory(rain.e).mass;
@@ -308,7 +308,7 @@ test('rain rinses a stained leaf into real water and soil; residual plus weather
     if (rain.e.cells[crown] === W) contactTicks++;
     peakRunoff = Math.max(peakRunoff, inventory(rain.e).arrived);
   }
-  const leafOil = (e) => e.foliage.at(crown)?.oilResidue ?? e.oilResidue[crown];
+  const leafOil = (e) => e.vegetation.filmAt(crown)?.oilResidue || 0;
   const rainStats = inventory(rain.e),
     dryStats = inventory(dry.e);
   assert.equal(rainStats.mass, baseline);

@@ -115,7 +115,7 @@
     redo = [];
   const actionTrail = [];
   const appliedSamples=[];
-  let fieldMode = 'both',
+  let fieldMode = 'material',
     lastWorldPoint = null,
     captureBusy = 0;
   function logAction(kind, details = {}) {
@@ -292,7 +292,7 @@
   function worldSnapshot() {
     return {
       format: MatterSeeds.FORMAT,
-      version: 4,
+      version: 5,
       ...world,
       engine: engine.snapshot(),
       systems: session.snapshot(),
@@ -446,7 +446,8 @@
     }
     const rect = canvas.getBoundingClientRect(),
       diameter =
-        ((selectedItem ? 7 : ['probe', 'sample'].includes(activeTool) ? 2 : radius * 2) * rect.width) / 416;
+        ((selectedItem ? 7 : planting() && $('sowing-mode').value==='sow' ? 1 :
+          ['probe', 'sample'].includes(activeTool) ? 2 : radius * 2) * rect.width) / 416;
     el.style.cssText =
       'display:block;left:' +
       ((point.x + 0.5) / 416) * 100 +
@@ -546,6 +547,8 @@
         ['叶片胁迫', Math.round((s.foliage.plantStress * 100) / 255) + '%'],
       );
     }
+    if(s.organism)dynamic.push(['前景物质',elements[s.frontId].name],['此处重叠植株',s.organism.overlapping+' 株'],
+      ['根点坐标',(s.organism.root%engine.width)+'，'+Math.floor(s.organism.root/engine.width)]);
     if (s.plant) {
       dynamic.push(['品种', elements[s.plant.kind].name]);
       dynamic.push(['生长阶段', s.plant.stage], ['有效生长步', s.plant.age]);
@@ -628,7 +631,7 @@
     };
   }
   function deposit(p, tool, report = false) {
-    if (tool === 'brush' && planting() && $('sowing-mode').value === 'sow') tool = 'sow';
+    if (tool === 'brush' && planting()) tool = $('sowing-mode').value === 'sow' ? 'sow' : 'scatter';
     if(!['probe','sample'].includes(tool)){
       if(appliedSamples.length>=640)appliedSamples.shift();
       appliedSamples.push([engine.tick,p.x,p.y,tool,selectedItem||selected,radius]);
@@ -640,7 +643,8 @@
       return;
     }
     if (tool === 'sample') {
-      const id = engine.sample(p.x, p.y);
+      const sample=engine.inspect(p.x,p.y);
+      const id=sample.frontId || sample.organism?.kind || sample.id;
       if (id) {
         selectMaterial(id, true);
       } else if (report) toast('此处是空气');
@@ -698,7 +702,8 @@
     const prior = gesture.last,
       dx = point.x - prior.x,
       dy = point.y - prior.y;
-    const n = Math.ceil(Math.hypot(dx, dy) / Math.max(1, radius * 0.65));
+    const pointSeed=gesture.tool==='brush' && planting() && $('sowing-mode').value==='sow';
+    const n = pointSeed ? Math.max(Math.abs(dx),Math.abs(dy)) : Math.ceil(Math.hypot(dx, dy) / Math.max(1, radius * 0.65));
     for (let k = 1; k <= n; k++)
       deposit({ x: Math.round(prior.x + (dx * k) / n), y: Math.round(prior.y + (dy * k) / n) }, gesture.tool);
     gesture.last = point;
@@ -865,7 +870,8 @@
         .filter(
           (m) =>
             (category === '全部' || m.category === category) &&
-          (!label || (m.name + ' ' + m.english + (m.id===34?' 铁水 molten metal':'')).toLowerCase().includes(label)),
+          (!label || (m.name + ' ' + m.english + ' ' + (MatterPlantSpecies.names[m.id]||'') +
+            (m.id===34?' 铁水 molten metal':'')).toLowerCase().includes(label)),
         );
       $('materials').className = 'material-grid';
       $('materials').innerHTML = list.length
@@ -975,15 +981,16 @@
       remember();
       for (const i of tiles) session.paint(i % engine.width, Math.floor(i / engine.width), 0, 0, 'erase-matter');
       message = '石闸已开，看看石料在哪里停下';
-    } else if (action === 'flowers') {
+    } else if (action === 'flowers' || action === 'grove') {
+      const grove=action==='grove', brush=grove?105:38;
       $('sowing-mode').value = 'sow';
-      selectMaterial(38);
-      const slots = MatterBotany.plantingSites(engine, bed.x, bed.y, 9, 38);
-      if (!slots.length) return toast('这片花床没有空着的适生床位');
-      if (!session.canPaint(38, 'sow')) return toast('物资已用尽');
+      selectMaterial(brush);
+      if (!session.canPaint(brush, 'sow')) return toast('物资已用尽');
       remember();
-      const result = session.paint(bed.x, bed.y, 9, 38, 'sow');
-      message = result.ok ? '播下 ' + result.changed + ' 粒花种' : result.message;
+      let count=0;
+      for(const dx of grove?[-13,-12,-11,-10,-9]:[-9,-4,0,4,9])
+        count+=session.paint(bed.x+dx,grove?bed.y-12:bed.y,1,brush,'sow').changed||0;
+      message = count ? '投下 ' + count + (grove?' 颗橡实':' 粒花种') : '笔尖的种粒还在下落';
     } else if (action === 'butterfly') {
       const air = session.nearest(bed.x, bed.y+5, 12, (id) => id === 0);
       if (!air) return toast('花床上方需要一处空位');
@@ -1147,7 +1154,7 @@
   }
   function help() {
     showDialog(
-      '操作指南 · 1.4.0',
+      '操作指南 · 1.5.0',
       '<p>选择右侧的元素，在世界中按住并拖动。挖开河岸、为种子浇水，或从下方的探索实验开始。</p>' +
         [
           ['绘制或放置', '鼠标左键 / 触摸'],
@@ -1672,7 +1679,7 @@
       // Persist canonical fields only. A local copy never trusts supplied thumbnails or IDs.
       const clean = {
         format: MatterSeeds.FORMAT,
-        version: 4,
+        version: 5,
         name: data.name,
         biome: data.biome,
         seed: data.seed,

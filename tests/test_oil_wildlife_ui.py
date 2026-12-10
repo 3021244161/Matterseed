@@ -61,7 +61,7 @@ class OilWildlifeUI(unittest.TestCase):
         self.ui.click('[data-item="fish"]');self.ui.point(191,230);self.steps(55)
         exposed=self.snapshot()
         before=exposed['systems']['agents'][0]
-        self.assertEqual(exposed['version'],4)
+        self.assertEqual(exposed['version'],5)
         self.assertEqual(before['condition'],'oil')
         self.assertGreater(before['oilStress'],50);self.assertLess(before['health'],100)
         self.assertEqual((before['breath'],before['salinity'],before['saltStress']),(90,0,0))

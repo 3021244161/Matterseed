@@ -270,14 +270,9 @@ test('the water surface, rooted living tissue and an intact deck are genuine sup
   for (let x = 0; x < W; x++) for (let y = H - 3; y < H; y++) live.write(y * W + x, 37);
   live.paint(X, 8, 0, 38);
   run(live, 165);
-  const roots = Array.from(live.plantKind.keys()).filter(
-    (i) => live.plantKind[i] === 38 && live.growthAge[i] >= 78,
-  );
-  assert.ok(
-    roots.length && live.cells.includes(38),
-    'the flower actually grows from a propagule rooted in moist soil',
-  );
-  assert.ok(roots.every((i) => Math.floor(i / W) >= H - 5));
+  const roots = [...live.vegetation.groups.values()].filter(p=>p.kind===38 && p.mature);
+  assert.ok(roots.length && live.vegetation.organ.includes(38),'flowers have an independently rooted canopy');
+  assert.ok(roots.every(p=>p.y>=H-5));
   const beam = make();
   for (let y = 19; y < H; y++) for (const x of [8, 28]) beam.write(y * W + x, WALL);
   for (let x = 8; x <= 28; x++) beam.paint(x, 18, 0, 176);
