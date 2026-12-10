@@ -67,6 +67,13 @@
       const e = this.e,
         w = e.width,
         x = i % w;
+      if (i >= w) for (const dx of [-2, 2]) {
+        const j = i - w + dx;
+        if (x + dx >= 0 && x + dx < w && e.materialProperties[e.cells[j]].surfaceRun > 1) {
+          e.active[j] = 1;
+          e.hasWork = true;
+        }
+      }
       // The finite angle-of-repose check can see at most three cells down.
       for (let row = i - w, depth = 0; row >= 0 && depth < 3; row -= w, depth++) {
         if (x > 0 && this.isLooseDeposit(e.cells[row - 1])) {
@@ -102,7 +109,7 @@
       if(i>=this.e.width&&old!==id&&(this.motion[old]===1||this.motion[id]===1)&&
          this.family[this.materialAt(i-this.e.width)])this.dirty=true;
       if (old === id) return;
-      if (this.isLooseDeposit(old) || this.family[old]) this.wakeSoilFan(i);
+      if (this.isLooseDeposit(old) || this.family[old] || this.e.materialProperties[old].surfaceRun > 1) this.wakeSoilFan(i);
       const wasLiquid = this.motion[old] === LIQUID,
         nowLiquid = this.motion[id] === LIQUID;
       if (wasLiquid) this.counts[old]--;
@@ -115,8 +122,8 @@
         if((from>=w&&this.family[this.materialAt(from-w)])||(to>=w&&this.family[this.materialAt(to-w)]))this.dirty=true;
       }
       if (!this.moving && (this.family[oldFrom] || this.family[oldTo])) this.dirty = true;
-      if (this.isLooseDeposit(oldFrom) || this.family[oldFrom]) this.wakeSoilFan(from);
-      if (this.isLooseDeposit(oldTo) || this.family[oldTo]) this.wakeSoilFan(to);
+      if (this.isLooseDeposit(oldFrom) || this.family[oldFrom] || this.e.materialProperties[oldFrom].surfaceRun > 1) this.wakeSoilFan(from);
+      if (this.isLooseDeposit(oldTo) || this.family[oldTo] || this.e.materialProperties[oldTo].surfaceRun > 1) this.wakeSoilFan(to);
     }
     materialAt(i) {
       const e = this.e,

@@ -1,6 +1,7 @@
 /* Propagules fall with the particle grid. Each living root owns its development clock. */
 (() => {
   'use strict';
+  if (typeof module !== 'undefined' && module.exports) require('./plant-species.js');
   const SOIL = 4,
     WOOD = 5,
     SEED = 7,
@@ -15,52 +16,7 @@
   const organic = new Set([...terrestrial, WOOD, 40, 43, 107, 112, 128, 163]);
   const rock = new Set([3, 27, 28, 52, 60, 62, 63, 77, 78, 79, 80, 134, 138, 140, 141, 178]);
   const water = new Set([...fresh, ...saltWater]);
-  const native = new Map(),
-    crops = new Map();
-  function crop(brush, grain, kind, bed = 'land') {
-    crops.set(brush, { grain, kind, bed });
-    if (brush === grain) native.set(grain, kind);
-  }
-  crop(7, 7, 7);
-  crop(8, 7, 8);
-  crop(38, 7, 38);
-  crop(18, 42, 18, 'moss');
-  crop(39, 7, 39, 'fresh');
-  crop(42, 42, 43, 'fungus');
-  crop(43, 42, 43, 'fungus');
-  crop(105, 105, 106);
-  crop(106, 105, 106);
-  crop(110, 110, 111);
-  crop(111, 110, 111);
-  crop(112, 110, 112);
-  crop(113, 7, 113);
-  crop(114, 7, 114);
-  crop(115, 115, 116);
-  crop(116, 115, 116);
-  crop(117, 117, 118);
-  crop(118, 117, 118);
-  crop(119, 119, 120);
-  crop(120, 119, 120);
-  crop(121, 119, 121);
-  crop(122, 7, 122, 'fresh');
-  crop(123, 123, 124, 'marine');
-  crop(124, 123, 124, 'marine');
-  crop(125, 125, 126, 'marine');
-  crop(126, 125, 126, 'marine');
-  crop(127, 42, 127, 'moss');
-  crop(129, 42, 129, 'fungus');
-  crop(130, 42, 130, 'fungus');
-  crop(131, 42, 131, 'fungus');
-  crop(157, 157, 158);
-  crop(158, 157, 158);
-  crop(165, 165, 166);
-  crop(166, 165, 166);
-  crop(170, 170, 171);
-  crop(171, 170, 171);
-  crop(182, 42, 182, 'moss');
-  crop(190, 42, 190, 'moss');
-  crop(191, 191, 192, 'fungus');
-  crop(192, 191, 192, 'fungus');
+  const {crops, native, shootForms, organs, livingWood, maxSpacing} = window.MatterPlantSpecies;
   const growthKeys = new Map([
     [
       106,
@@ -99,7 +55,6 @@
   for (const id of [WOOD, 107, 128, ...crops.keys()]) tissue[id] = 1;
   const foliage = new Uint8Array(256);
   for (const id of crops.keys()) if (!native.has(id)) foliage[id] = 1;
-  const livingWood = 0xff497c64;
   const LITTER = 40,
     COMPOST = 41,
     ROTTEN = 128;
@@ -158,7 +113,7 @@
     // them. A leaf suspended in a tree does not become a planting bed.
     for (
       let depth = 0;
-      depth < 2 && below >= 0 && (e.cells[below] === LEAF || e.cells[below] === MOSS);
+      depth < 5 && below >= 0 && (e.cells[below] === LEAF || e.cells[below] === MOSS);
       depth++
     ) {
       below = e.neighbor(below, 3);
@@ -220,6 +175,101 @@
     if (!crops.has(id) || !e.fluids.makeRoom(i)) return false;
     return paint(e, i, id);
   }
+  // Follow a single exposed surface. A roof, another seed or an unsuitable
+  // liquid ends the ray, even if good soil lies farther down this column.
+  function surfaceSite(e, x, y, radius, kind) {
+    let i = y * e.width + x;
+    for (let up = 0; e.cells[i] && up <= radius && i >= e.width; up++) {
+      const id = e.cells[i];
+      if (!acceptedBed(kind, id) && id !== LEAF && id !== MOSS) return -1;
+      i -= e.width;
+    }
+    if (e.cells[i]) return -1;
+    while (i + e.width < e.cells.length && !e.cells[i + e.width]) i += e.width;
+    return seedBed(e, i, kind) >= 0 ? i : -1;
+  }
+
+  function plantingSites(e, x, y, radius, id, limit = Infinity) {
+    const profile = crops.get(id);
+    const sites = [];
+    if (!profile || x < 0 || x >= e.width || y < 0 || y >= e.height) return sites;
+    const spacing = shootForms.get(profile.kind)?.spacing || 3;
+    const consider = (gx) => {
+      if (gx < 0 || gx >= e.width || sites.length >= limit) return;
+      const site = surfaceSite(e, gx, y, radius, profile.kind);
+      if (site < 0 || covered(e, site)) return;
+      const gy = Math.floor(site / e.width);
+      for (let row = Math.max(0, gy - 2); row <= Math.min(e.height - 1, gy + 2); row++) {
+        for (let col = Math.max(0, gx - maxSpacing + 1); col <= Math.min(e.width - 1, gx + maxSpacing - 1); col++) {
+          const neighbor = row * e.width + col;
+          const other = e.plantKind[neighbor] || covered(e, neighbor)?.plantKind;
+          if (other && Math.abs(col - gx) < Math.max(spacing, shootForms.get(other)?.spacing || 3)) return;
+        }
+      }
+      if (sites.some(i => Math.abs(i % e.width - gx) < spacing && Math.abs(Math.floor(i / e.width) - gy) <= 2)) return;
+      sites.push(site);
+    };
+    consider(x);
+    for (let d = 1; d <= radius && sites.length < limit; d++) {
+      consider(x - d);
+      consider(x + d);
+    }
+    return sites;
+  }
+
+  function plant(e, x, y, radius, id, limit) {
+    const sites = plantingSites(e, x, y, radius, id, limit);
+    for (const i of sites) {
+      paint(e, i, id);
+      e.seedBeds.add(i);
+    }
+    if (!sites.length) e.paintBlocked = '笔下没有空着的适生床位';
+    return sites.length;
+  }
+
+  function holdsSeed(e, i) {
+    if (!e.seedBeds.has(i)) return false;
+    if (seedBed(e, i, e.plantKind[i]) >= 0) return true;
+    e.seedBeds.delete(i);
+    return false;
+  }
+
+  function checkpoint(e) {
+    const shoots = [];
+    for (let i=0; i<e.shootNode.length; i++) if (e.shootNode[i]) shoots.push([i, e.shootNode[i]]);
+    const canopy = [];
+    for (const [i, leaf] of e.foliage.layers) if (leaf.shootNode) canopy.push([i, leaf.shootNode]);
+    if (!shoots.length && !canopy.length && !e.seedBeds.size) return undefined;
+    const beds = [...e.seedBeds].sort((a,b) => a-b);
+    canopy.sort((a,b) => a[0]-b[0]);
+    return {version:1, beds, shoots, canopy};
+  }
+
+  function restorePlanting(data, cells, fields, foliage) {
+    if (data === undefined) return new Set();
+    const bad = () => { throw new Error('存档中的植株组织或床位无效'); };
+    if (!data || data.version !== 1) bad();
+    for (const rows of [data.beds, data.shoots, data.canopy]) if (!Array.isArray(rows) || rows.length > cells.length) bad();
+    let last = -1;
+    for (const i of data.beds) {
+      const kind = fields.plantKind[i], profile = crops.get(kind);
+      if (!Number.isInteger(i) || i <= last || i >= cells.length || !kind || profile?.grain !== cells[i] ||
+          fields.growthAge[i] >= rootStage) bad();
+      last = i;
+    }
+    for (const [rows, lower] of [[data.shoots,false],[data.canopy,true]]) {
+      last = -1;
+      for (const row of rows) {
+        if (!Array.isArray(row) || row.length !== 2 || !row.every(Number.isInteger)) bad();
+        const [i, code] = row, organ = organs.get(code);
+        if (i <= last || i >= cells.length || !organ || organ.node.id !== (lower ? foliage.get(i)?.id : cells[i])) bad();
+        if (lower) foliage.get(i).shootNode = code;
+        else fields.shootNode[i] = code;
+        last = i;
+      }
+    }
+    return new Set(data.beds);
+  }
   function sowAt(gx, gy, x, y, radius) {
     if (radius < 3 || (gx === x && gy === y)) return true;
     // A large sowing brush broadcasts a handful of grains across its footprint.
@@ -239,7 +289,7 @@
     const old = e.cells[i],
       aquatic = ['fresh', 'marine'].includes(crops.get(kind)?.bed);
     if (water.has(old) && window.MatterFoliage.isLeaf(id)) return e.foliage.growLeaf(i, id);
-    if (old !== 0 && !native.has(old) && !(aquatic && water.has(old))) return false;
+    if (old !== 0 && (!native.has(old) || e.seedBeds.has(i)) && !(aquatic && water.has(old))) return false;
     // Growing into submerged space must displace its real water and cannot
     // overwrite a different plant hidden in the same cell.
     if (water.has(old) && (covered(e, i) || !e.fluids.makeRoom(i))) return false;
@@ -259,9 +309,46 @@
   function livingAt(e, i) {
     return i < 0 ? 0 : e.foliage?.plantAt(i) || e.cells[i];
   }
+  function isLivingWood(e, i) {
+    return i >= 0 && e.cells[i] === WOOD && (e.colors[i] === livingWood || !!e.shootNode[i] ||
+      (!!e.plantKind[i] && e.growthAge[i] >= rootStage));
+  }
+  function attached(e, root, kind, form, node) {
+    while (node) {
+      const i = position(e, root, node.x, node.y - 2);
+      if (i < 0 || livingAt(e, i) !== node.id || (covered(e, i)?.shootNode ?? e.shootNode[i]) !== kind*256+node.index) return false;
+      node = form.nodes[node.parent];
+    }
+    return livingAt(e, position(e, root, 0, -1)) === stalk(kind) &&
+      livingAt(e, position(e, root, 0, -2)) === kind;
+  }
+  function extendShoot(e, root, kind, amount) {
+    const form = shootForms.get(kind);
+    const age = e.growthAge[root];
+    if (!form || age >= matureStage + form.stages.length * 8) return;
+    if (rootCondition(e, root, kind, establishedBed(e, root, kind)) !== OK) return;
+    const next = Math.min(age + amount, matureStage + form.stages.length * 8);
+    const stage = Math.floor((next - matureStage) / 8);
+    if (stage > Math.floor((age - matureStage) / 8)) {
+      for (const node of form.stages[stage - 1]) {
+        const i = position(e, root, node.x, node.y - 2);
+        if (i < 0 || !attached(e, root, kind, form, form.nodes[node.parent])) continue;
+        if (!e.cells[i] && !covered(e, i)) {
+          e.write(i, node.id, node.color);
+          e.shootNode[i] = kind*256+node.index;
+        }
+        else if (water.has(e.cells[i]) && e.foliage.growLeaf(i, node.id)) {
+          const leaf = e.foliage.at(i);
+          leaf.color = node.color;
+          leaf.shootNode = kind*256+node.index;
+        }
+      }
+    }
+    e.growthAge[root] = next;
+  }
   function seedProgress(e, i, kind, amount) {
     const old = e.growthAge[i];
-    if (old >= matureStage) return;
+    if (old >= matureStage) return extendShoot(e, i, kind, amount);
     const soil = seedBed(e, i, kind);
     if (limitations(e, i, kind, soil)) return;
     const substrate = e.cells[soil];
@@ -350,6 +437,13 @@
 
   function owner(e, i) {
     if (e.plantKind[i] && e.growthAge[i] >= rootStage) return i;
+    const organ = organs.get(covered(e, i)?.shootNode ?? e.shootNode[i]);
+    if (organ) {
+      const {kind, form, node} = organ;
+      const root = position(e, i, -node.x, 2 - node.y);
+      return root >= 0 && e.plantKind[root] === kind && e.growthAge[root] >= matureStage &&
+        attached(e, root, kind, form, node) ? root : -1;
+    }
     const rootAt = (dx, dy) => {
       const root = position(e, i, dx, dy);
       if (root < 0) return -1;
@@ -421,8 +515,15 @@
         [1, -1],
       ]) {
         const at = position(e, i, dx, dy);
-        if (at >= 0 && (foliage[livingAt(e, at)] || e.colors[at] === livingWood))
+        if (at >= 0 && (foliage[livingAt(e, at)] || isLivingWood(e, at)))
           light = Math.max(light, e.light[at]);
+      }
+      const form = shootForms.get(kind);
+      if (light < 18 && form && e.growthAge[i] > matureStage) {
+        for (const node of form.nodes.slice(1)) {
+          if (node.id !== WOOD && attached(e, i, kind, form, node))
+            light = Math.max(light, e.light[position(e, i, node.x, node.y - 2)]);
+        }
       }
       if (light < 18) cause = stronger(cause, DARK);
     }
@@ -474,10 +575,10 @@
     }
     const parent = owner(e, i);
     if (parent >= 0) return cause; // Its marked root accounts for shared soil and light.
+    if (layer?.shootNode ?? e.shootNode[i]) return stronger(cause, NO_BED);
     const below = e.neighbor(i, 3);
     if (
-      (id === WOOD && e.colors[i] === livingWood) ||
-      (below >= 0 && e.cells[below] === WOOD && e.colors[below] === livingWood)
+      isLivingWood(e, i) || isLivingWood(e, below)
     )
       return stronger(cause, NO_BED);
     const kind = id === WOOD ? LEAF : id,
@@ -496,6 +597,11 @@
   }
 
   function retireRoot(e, i, kind) {
+    const form = shootForms.get(kind);
+    if (form) for (let k=form.nodes.length-1; k>0; k--) {
+      const node = form.nodes[k];
+      if (attached(e, i, kind, form, node)) retireTissue(e, position(e, i, node.x, node.y-2));
+    }
     // Only the local shoot made by this root is affected. An adjoining
     // independent root and the surrounding meadow keep their own life cycles.
     const axis = stalk(kind),
@@ -535,7 +641,7 @@
         const kind = layer?.plantKind ?? e.plantKind[i],
           age = layer?.growthAge ?? e.growthAge[i];
         const root = kind && age >= rootStage && !native.has(id);
-        if (!root && !foliage[id] && !(id === WOOD && e.colors[i] === livingWood)) continue;
+        if (!root && !foliage[id] && !isLivingWood(e, i)) continue;
         let cause;
         if (root) {
           const bed = establishedBed(e, i, kind);
@@ -603,7 +709,7 @@
     }
     if (!kind) {
       const id = sampledId;
-      if (!foliage[id] && !(id === WOOD && e.colors[i] === livingWood)) return null;
+      if (!foliage[id] && !isLivingWood(e, i)) return null;
       const stress = cell?.plantStress ?? e.plantStress?.[i] ?? 0;
       return {
         kind: id,
@@ -619,7 +725,7 @@
       bed = age >= rootStage ? establishedBed(e, i, kind) : seedBed(e, i, kind);
     const stage =
       age < rootStage
-        ? '种子'
+        ? (e.seedBeds.has(i) ? '着床待萌发' : '种子')
         : age < stemStage
           ? '生根'
           : age < leafStage
@@ -642,13 +748,22 @@
   }
   window.MatterBotany = Object.freeze({
     paint,
+    plant,
+    plantingSites,
+    holdsSeed,
+    checkpoint,
+    restorePlanting,
+    flowerSite(e, i) {
+      const root = owner(e, i);
+      return root >= 0 && e.plantKind[root] === FLOWER ? root : i;
+    },
     sowAt,
     sowSubmerged,
     react,
     step,
     describe,
-    isLivingWood: (e,i) => e.cells[i]===WOOD && e.colors[i]===livingWood,
-    sowingHint(id) {
+    isLivingWood,
+    sowingHint(id, scatter = false) {
       const habitats = {
         land: '撒在湿润、有光的土层上',
         moss: '将孢子撒在湿润的岩面或土层',
@@ -656,7 +771,8 @@
         fresh: '在淡水边缘播种',
         marine: '在盐水中播种',
       };
-      return habitats[crops.get(id)?.bed] + '。按 V 点击种粒可查看生长条件。';
+      return (scatter ? '散撒的种粒会随重力和水流移动。' : '沿床面播种，浅绿色标记是可用床位。') +
+        habitats[crops.get(id)?.bed] + '。';
     },
     isCrop: (id) => crops.has(id),
     isSeed: (id) => native.has(id),

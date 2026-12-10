@@ -66,7 +66,7 @@ function garden({ bed = loam, water = false, dark = false, brush = flower, steps
   if (bed === 2 || bed === 35 || bed === 15) e.rules.gravity = 0;
   e.paint(x, y, 0, brush);
   advance(e, steps);
-  if (steps>=78) assert.equal(e.growthAge[root], 78, 'plant reaches maturity before the intervention');
+  if (steps>=78) assert.equal(describe(e).stage, '成熟', 'plant reaches maturity before the intervention');
   return e;
 }
 function roof(e, closed) {

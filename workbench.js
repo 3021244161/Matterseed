@@ -77,7 +77,7 @@
     resident: 'navigation',
     fish: 'droplet',
   };
-  const defaultSeeds = { valley: 512, hanging: 1729, frost: 985, volcanic: 738, empty: 512 };
+  const defaultSeeds = { nursery: 621, valley: 512, hanging: 1729, frost: 985, volcanic: 738, empty: 512 };
   const canvas = $('world'),
     dialog = $('dialog');
   let engine,
@@ -231,6 +231,10 @@
     engine = new MatterSim.Engine(document.createElement('canvas'), scene, discover);
     session = new MatterSystems.Session(engine, mode, seed);
     world = { name, biome, seed, mode, parent: null };
+    selected = biome === 'nursery' ? 38 : 1;
+    selectedItem = null;
+    activeTool = 'brush';
+    $('sowing-mode').value = 'sow';
     activeMission = null;
     completed = [];
     localDiscoveries = new Set();
@@ -241,6 +245,7 @@
     lastFrame = accumulator = 0;
     endedNotice = '';
     $('world-name').textContent = name;
+    renderTools();
     refreshPlayback();
     updateHUD();
     draw();
@@ -394,6 +399,7 @@
     lastFrame = accumulator = 0;
   }
   function updateHUD() {
+    $('nursery-actions').hidden = !engine.nursery;
     const task = activeMission && tasks.find((t) => t.id === activeMission.id);
     const budget = world?.mode === 'survival' ? ' · 余量 ' + session.stats().budget : '';
     const modeName = modeInfo(world?.mode)?.name || '';
@@ -424,6 +430,15 @@
   function updateCursor() {
     if (point) lastWorldPoint = { x: point.x, y: point.y };
     const el = $('brush-cursor');
+    const preview = $('plant-sites');
+    const sites = point && view === 'sandbox' && planting() && $('sowing-mode').value === 'sow'
+      ? MatterBotany.plantingSites(engine, point.x, point.y, radius, selected, session.budget ?? Infinity) : [];
+    const signature = sites.join(',');
+    if (preview.dataset.sites !== signature) {
+      preview.dataset.sites = signature;
+      preview.innerHTML = sites.map(i => '<i style="left:' + (i % engine.width + .5) * 100 / engine.width +
+        '%;top:' + (Math.floor(i / engine.width) + 1) * 100 / engine.height + '%"></i>').join('');
+    }
     $('probe-readout').hidden = activeTool !== 'probe' || !point || view !== 'sandbox';
     if (!point || view !== 'sandbox') {
       el.style.display = 'none';
@@ -613,6 +628,7 @@
     };
   }
   function deposit(p, tool, report = false) {
+    if (tool === 'brush' && planting() && $('sowing-mode').value === 'sow') tool = 'sow';
     if(!['probe','sample'].includes(tool)){
       if(appliedSamples.length>=640)appliedSamples.shift();
       appliedSamples.push([engine.tick,p.x,p.y,tool,selectedItem||selected,radius]);
@@ -737,7 +753,7 @@
       if (changed) draw();
       if (now - statsAt > 650) {
         updateHUD();
-        if (activeTool === 'probe' && point) updateCursor();
+        if (point && (activeTool === 'probe' || planting())) updateCursor();
         statsAt = now;
         if (world.mode !== 'sandbox') {
           const goals = session.progress();
@@ -753,8 +769,13 @@
     }
     requestAnimationFrame(frame);
   }
+  function planting() {
+    return activeTool === 'brush' && !selectedItem && MatterBotany.isCrop(selected);
+  }
   function renderTools() {
     $('layer-tools').hidden = activeTool !== 'erase';
+    $('plant-tools').hidden = !planting();
+    updateCursor();
     if (engine && session) draw();
     if (activeTool !== 'probe') $('probe-readout').hidden = true;
     $('tools').innerHTML = toolDefs
@@ -914,7 +935,7 @@
         '</small><span class="kind">' +
         m.state +
         '</span></div><p>' +
-        (window.MatterBotany.isCrop(m.id) ? window.MatterBotany.sowingHint(m.id) : escape(m.description)) +
+        (window.MatterBotany.isCrop(m.id) ? window.MatterBotany.sowingHint(m.id, $('sowing-mode').value === 'scatter') : escape(m.description)) +
         '</p></div>';
   }
   function renderTasks() {
@@ -938,6 +959,41 @@
           '</span></button>',
       )
       .join('');
+  }
+  function playNursery(action) {
+    const place = engine.nursery;
+    if (!place) return;
+    const {bed, gate} = place;
+    let message;
+    if (action === 'gate') {
+      const tiles = [];
+      for (let y = gate.top; y <= gate.bottom; y++) for (let x = gate.left; x <= gate.right; x++) {
+        const i = y * engine.width + x;
+        if (engine.cells[i] === 201 && !engine.created[i]) tiles.push(i);
+      }
+      if (!tiles.length) return toast('石闸已经打开');
+      remember();
+      for (const i of tiles) session.paint(i % engine.width, Math.floor(i / engine.width), 0, 0, 'erase-matter');
+      message = '石闸已开，看看石料在哪里停下';
+    } else if (action === 'flowers') {
+      $('sowing-mode').value = 'sow';
+      selectMaterial(38);
+      const slots = MatterBotany.plantingSites(engine, bed.x, bed.y, 9, 38);
+      if (!slots.length) return toast('这片花床没有空着的适生床位');
+      if (!session.canPaint(38, 'sow')) return toast('物资已用尽');
+      remember();
+      const result = session.paint(bed.x, bed.y, 9, 38, 'sow');
+      message = result.ok ? '播下 ' + result.changed + ' 粒花种' : result.message;
+    } else if (action === 'butterfly') {
+      const air = session.nearest(bed.x, bed.y+5, 12, (id) => id === 0);
+      if (!air) return toast('花床上方需要一处空位');
+      remember();
+      const result = session.place('pollinator', air[0], air[1]);
+      message = result.ok ? '一只斑纹蝶飞进了花圃' : result.message;
+    }
+    logAction('nursery', {action});
+    draw(); updateCursor(); updateHUD();
+    toast(message);
   }
   function taskDialog(id) {
     const task = tasks.find((t) => t.id === id);
@@ -1091,7 +1147,7 @@
   }
   function help() {
     showDialog(
-      '操作指南 · 1.3.4',
+      '操作指南 · 1.4.0',
       '<p>选择右侧的元素，在世界中按住并拖动。挖开河岸、为种子浇水，或从下方的探索实验开始。</p>' +
         [
           ['绘制或放置', '鼠标左键 / 触摸'],
@@ -1308,6 +1364,8 @@
       remember();
       engine.rules = readRules();
       dialog.close();
+      draw();
+      updateCursor();
       toast('世界规则已更新');
     };
     dialog.querySelectorAll('[data-disaster]').forEach(
@@ -1669,6 +1727,7 @@
     const el = e.target.closest('button');
     if (!el) return;
     const d = el.dataset;
+    if (d.nursery) return playNursery(d.nursery);
     if (d.nav) {
       showView(d.nav);
       return;
@@ -1854,6 +1913,11 @@
   $('fullscreen').onclick = fullscreen;
   $('mission-hud').onclick = () => (activeMission ? taskDialog(activeMission.id) : rulesDialog());
   $('brush-size').oninput = (e) => setSize(Number(e.target.value));
+  $('sowing-mode').onchange = () => {
+    logAction('sowing-mode', {mode: $('sowing-mode').value});
+    renderLibrary();
+    updateCursor();
+  };
   $('brush-smaller').onclick = () => setSize(radius - 1);
   $('brush-larger').onclick = () => setSize(radius + 1);
   $('search-toggle').onclick = () => {
@@ -1898,6 +1962,7 @@
         radius,
         fieldMode,
         eraseLayer: $('erase-layer').value,
+        sowingMode: $('sowing-mode').value,
         focus,
         probe: focus ? engine.inspect(focus.x, focus.y) : null,
         actions: actionTrail.map((a) => ({ ...a })),
@@ -1949,8 +2014,7 @@
     const next = location.hash.slice(1) || 'sandbox';
     if (next !== view) showView(next, false);
   });
-  createWorld('hanging', 1729, 'sandbox', '浮光群岛');
-  renderTools();
+  createWorld('nursery', defaultSeeds.nursery, 'sandbox', MatterSeeds.BIOMES.nursery);
   renderLibrary();
   renderTasks();
   setSize(5);
@@ -1971,6 +2035,7 @@
         if ([0.5, 1, 2].includes(ui.speed)) speed = ui.speed;
         if (['auto', 'matter', 'plants', 'objects'].includes(ui.eraseLayer))
           $('erase-layer').value = ui.eraseLayer;
+        $('sowing-mode').value = ui.sowingMode === 'sow' ? 'sow' : 'scatter';
         if (['materials', 'devices'].includes(ui.libraryTab)) libraryTab = ui.libraryTab;
         category = typeof ui.category === 'string' ? ui.category : '全部';
         query = typeof ui.query === 'string' ? ui.query : '';

@@ -1711,8 +1711,21 @@ kbd {
 .probe-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 12px;margin:7px 0 16px}
 .probe-stat {display:flex;flex-direction:column;gap:3px;padding:5px 0;border-bottom:1px solid var(--border);font-size:12px}
 .probe-stat span {color:var(--muted)}.probe-stat strong {font-weight:600}
-#layer-tools {display:inline-flex;align-items:center;gap:4px;font-weight:400;letter-spacing:0}
-#erase-layer {max-width:102px;color:var(--text);background:var(--card);border:1px solid var(--border);border-radius:4px;font-size:11px}
+#layer-tools,#plant-tools {display:inline-flex;align-items:center;gap:4px;font-weight:400;letter-spacing:0}
+#erase-layer,#sowing-mode {max-width:102px;color:var(--text);background:var(--card);border:1px solid var(--border);border-radius:4px;font-size:11px}
+#plant-sites {position:absolute;inset:0;pointer-events:none}
+#plant-sites i {position:absolute;width:5px;height:4px;transform:translate(-50%,-100%);border:solid #daffc1;border-width:0 1px 2px;filter:drop-shadow(0 1px 1px #23472e)}
+.nursery-actions {display:flex;align-items:center;gap:8px;padding:6px 14px;background:var(--card);border-bottom:1px solid var(--border);font-size:12px}
+.nursery-actions span {color:var(--muted);margin-right:auto}
+.nursery-actions button {padding:4px 8px;color:var(--text);border:1px solid var(--border);border-radius:4px}
+.nursery-actions button:hover,.nursery-actions button:focus-visible {border-color:var(--purple);background:var(--deep-purple)}
+@media(max-width:640px){.nursery-actions{gap:4px;padding:5px 7px}.nursery-actions button{padding:4px 5px}}
+@media (orientation:landscape) and (max-height:520px) and (min-width:580px) {
+  .workspace:has(#nursery-actions:not([hidden])) {grid-template-columns:minmax(0,min(calc((100dvh - 199px) * 416 / 232),calc(100% - 193px))) minmax(180px,1fr)}
+  .nursery-actions {padding:3px 5px;gap:4px;font-size:10px}
+  .nursery-actions button {padding:3px 5px}
+  .workspace:has(#nursery-actions:not([hidden])) .tool-list {gap:2px;flex-wrap:nowrap}
+}
 .device-fish {width:24px;height:24px;image-rendering:pixelated}
 @media(max-width:640px){.probe-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.tool-list{gap:1px}.tools{grid-template-columns:minmax(0,1fr) 87px}.tool{min-width:23px}}
 

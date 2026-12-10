@@ -43,9 +43,10 @@
     }
     return points[points.length-1][1];
   }
-  function surface(pixels, materials) {
+  function surface(pixels, materials, wrap = false) {
     function dot(x, y, c, id = 0) {
       x = Math.round(x); y = Math.round(y);
+      if (wrap) x = (x % W + W) % W;
       if (x < 0 || y < 0 || x >= W || y >= H) return;
       const i = x + y * W;
       pixels[i] = color(c);
@@ -53,6 +54,10 @@
     }
     function span(x0, x1, y, c, id = 0) {
       y = Math.round(y);
+      if (wrap && (x0 < 0 || x1 >= W)) {
+        for (let x = Math.ceil(x0); x <= Math.floor(x1); x++) dot(x, y, c, id);
+        return;
+      }
       if (y < 0 || y >= H || x1 < 0 || x0 >= W) return;
       const a = y * W + Math.max(0, Math.ceil(x0));
       const b = y * W + Math.min(W, Math.floor(x1) + 1);
@@ -106,14 +111,15 @@
       air: 9, cap: 3
     }
   };
-  function skyAndMountains(bg, palette, rng, variation) {
+  function skyAndMountains(planes, palette, rng, variation) {
     const {sky, cloud, peaks, forest} = palette;
     for (let y = 0; y < H; y++) {
       const c = y < 84 ? mix(sky[0], sky[1], y / 84) : mix(sky[1], sky[2], Math.min(1,(y - 84) / 60));
-      bg.span(0, W - 1, y, c);
+      planes.sky.span(0, W - 1, y, c);
     }
     // Each bank of cloud has a broken, softly lit top and a long flat underside.
     function cloudBank(x, y, s, type) {
+      const bg = s < .8 ? planes.far : planes.near;
       if(variation) {
         x += Math.round(noise(x+13,32,variation)*16);
         y += Math.round(noise(x+85,25,variation)*8);
@@ -142,6 +148,7 @@
     cloudBank(151, 34, .46, 1);
     cloudBank(260, 13, .93, 0);
     cloudBank(363, 40, .92, 1);
+    const bg = planes.land;
     const mountain = (points, c, roughness, seed) => {
       for (let x=0; x<W; x++) {
         const y = Math.round(profile(x, points) + noise(x, 4, seed)*roughness + noise(x, 11, seed+7)*roughness);
@@ -432,20 +439,21 @@
       }
     }
   }
-  function floatingScene(bg,fg,rng,variation,supportPoints){
+  function floatingScene(planes,fg,rng,variation,supportPoints){
     const shift=(x,range)=>variation?Math.round(noise(x,27,variation)*range):0;
     const sunX=204+shift(150,19),sunY=38+shift(121,6);
     for(let y=0;y<H;y++) {
       const t=Math.min(1,y/161);
       const row=t<.6?mix('79aecf','d2d8d5',t/.6):mix('d2d8d5','ffe1b2',(t-.6)/.4);
-      bg.span(0,W-1,y,row);
+      planes.sky.span(0,W-1,y,row);
       const dy=y-sunY;
       for(let x=sunX-42;x<=sunX+42;x++){
         const r=Math.hypot((x-sunX),dy);
-        if(r<=35)bg.dot(x,y,r<=12.2?'fff0aa':mix(row,'ffe5a1',.56*Math.max(0,(35-r)/23)**1.7));
+        if(r<=35)planes.sky.dot(x,y,r<=12.2?'fff0aa':mix(row,'ffe5a1',.56*Math.max(0,(35-r)/23)**1.7));
       }
     }
     function cloud(x,y,w,h,n){
+      const bg = w < 64 ? planes.far : planes.near;
       x+=shift(x,8);y+=shift(n,4);
       const lobes=Array.from({length:5},(_,i)=>[.12+i*.18,.21+hash(i,n,5)*.11,.27+hash(i,n,45)*.57]);
       for(let i=0;i<w;i++){
@@ -468,6 +476,7 @@
     cloud(-20,39,94,16,21);cloud(84,22,59,9,12);cloud(158,57,59,8,91);
     cloud(252,31,79,12,57);cloud(372,51,70,14,63);
     cloud(102,89,40,6,79);cloud(344,90,62,9,41);
+    const bg = planes.land;
     function ridge(points,col,shade,rough,seed){
       const ys=[];
       for(let x=0;x<W;x++){
@@ -655,25 +664,187 @@
     fg.dot(anchor.x,anchor.y,anchor.color,28);
     return {anchor,outlet:{x:wx,y:wy},intake:{x:wx-3,y:waterline+1},fall};
   }
+  function nursery(planes, fg, rng, variation, plantings) {
+    const palette = biomes.valley;
+    skyAndMountains(planes, palette, rng, variation);
+    const sunX = 170 + Math.round(noise(84, 16, variation) * 12);
+    for (let dy = -11; dy <= 11; dy++) {
+      const chord = Math.floor(Math.sqrt(121 - dy * dy));
+      planes.sky.span(sunX - chord, sunX + chord, 42 + dy, 'fff0bd');
+    }
+    const bank = [[0,122],[30,128],[57,145],[82,151],[142,151],[163,156],[184,173],
+      [208,185],[232,184],[256,177],[281,157],[300,150],[335,148],[365,139],[394,125],[416,122]];
+    const heights = new Int16Array(W), waterline = 161;
+    const rock = ['726765','806f67','89796c','675e61','796c67'];
+    const dirt = ['98704d','a37d56','89694e','b08a59'];
+    const loam = ['74533b','825f42','926b48','70553e'];
+    for (let x = 0; x < W; x++) {
+      const field = (x >= 71 && x <= 150) || (x >= 291 && x <= 318);
+      const height = Math.round(profile(x, bank) + (field ? 0 : noise(x, 8, variation + 16) * 1.5));
+      heights[x] = height;
+      const depth = Math.round(11 + noise(x, 12, 14) * 3);
+      for (let y = height; y < H; y++) {
+        const d = y - height, grain = hash(x, y, variation + 72);
+        if (d >= depth) {
+          const band = Math.floor((y + 3 * Math.sin(x / 21) + x * .11 + noise(x, 9, 9) * 2) / 5);
+          const joint = Math.floor((x - y * .42) / 15);
+          let c = rock[Math.floor(hash(joint, band, 49) * rock.length)];
+          const strata = y + Math.round(4*Math.sin(x/39) + x*.12 + 2*noise(x,10,4));
+          if (strata%23 < 2) c = mix(c, 'b99278', .48);
+          if (grain > .93 || (strata%8 === 0 && hash(x>>2,band,4) > .68)) c = mix(c, 'c2ac8c', .25);
+          if (d > 32) c = mix(c, '524e61', .18);
+          fg.dot(x, y, c, 3);
+        } else if (height >= waterline - 2) {
+          fg.dot(x, y, grain > .75 ? 'a09c78' : '8e8c72', 3);
+        } else if (field && d < 5) {
+          const dry = x < 79;
+          fg.dot(x, y, d === 0 && x % 9 < 2 ? 'b28f5c' : (dry ? dirt : loam)[Math.floor(grain * 4)], dry ? 4 : 37);
+        } else if (!field && d < 2) {
+          fg.dot(x, y, palette.turf[d ? 1 : grain > .77 ? 3 : 2], 8);
+        } else fg.dot(x, y, dirt[Math.floor(hash(x >> 1, y, 22) * 4)], 4);
+      }
+      for (let y = waterline; y < height; y++) {
+        const d = y - waterline;
+        let c = mix('67c7b8', '32787e', Math.min(1, d / 18));
+        if (d === 0 || (d % 5 === 1 && hash(x >> 2, y, 7) > .85)) c = mix(c, 'bfe1bd', .45);
+        fg.dot(x, y, c, 2);
+      }
+    }
+    // The old pollard has a forked trunk and curtains of leaves. Its timber
+    // and every hanging frond are editable material in the world.
+    const x = 43, foot = heights[x];
+    for (let y = foot - 28; y < foot; y++) fg.rect(x - 1, y, 3, 1, y % 5 ? '66523f' : '826749', 5);
+    for (let dx = -20; dx <= 20; dx++) {
+      const branch = foot - 28 - Math.round(Math.sin(Math.abs(dx) / 21 * Math.PI) * 6);
+      fg.rect(x + dx, branch, 1, 2, '655944', 5);
+      const lobes = Math.max(0, 1-((dx+10)/14)**2, 1.13-((dx-2)/13)**2, .94-((dx-13)/11)**2);
+      const crown = foot - 29 - Math.round(12 * Math.sqrt(lobes) + noise(dx,3,52)*1.5);
+      const hem = foot - 22 + Math.floor(noise(dx,3,15)*3 + hash(dx,2,13)*6);
+      for (let y = crown; y <= hem; y++) {
+        if (y > foot-24 && dx % 4 === 0) break;
+        if ((y === branch || y === branch + 1) && Math.abs(dx)<14) continue;
+        const patch = hash(Math.floor((dx+y*.28)/3), Math.floor(y/3), 21);
+        const c = y < crown + 2 ? 'b2c57a' : y < crown + 5 && patch>.34 ? '9ab96b' :
+          y < foot-30 && patch>.28 ? '85a65e' : dx%4 && patch>.28 ? '689457' : '507a53';
+        fg.dot(x + dx, y, c, 8);
+      }
+    }
+    for (const [px, tall] of [[8,39],[19,29],[367,25],[388,45],[406,36]])
+      pineTree(fg, px, heights[px], tall, tall * .58, palette.pine, rng);
+    for (const gx of [60,64,68,152,157,282,286,304,310,315,351,354]) {
+      const top = heights[gx] - 3 - Math.floor(rng() * 4);
+      fg.rect(gx, top, 1, heights[gx] - top, '658849', 8);
+      fg.dot(gx-1, top+1, 'd48981', 38); fg.dot(gx, top, 'f5c69a', 38);
+      fg.dot(gx+1, top+1, 'edab81', 38);
+    }
+    for (const [gx, brush] of [[73,38],[83,113],[94,116],[105,38],[119,38],[142,111]])
+      plantings.push({x:gx, y:heights[gx]-1, brush});
+    // A violet sliding gate carries one load of ochre-marked ordinary stone.
+    const gate = 120;
+    for (const gx of [319,332]) {
+      fg.rect(gx, 86, 2, gate - 86, '897789', 201);
+      fg.rect(gx, 85, 2, 1, 'd6bfa6', 201);
+    }
+    fg.rect(334, gate, 2, heights[334] - gate, '8b776a', 176);
+    for (let gx = 321; gx < 332; gx++) {
+      const top = 93 + Math.floor(Math.abs(326-gx) * .9);
+      for (let y = top; y < gate; y++) {
+        const tone = hash(gx >> 1, y, 5);
+        fg.dot(gx, y, tone < .28 ? '9d826a' : tone < .64 ? 'b8a186' : '8d7e74', 3);
+      }
+    }
+    fg.rect(317, gate, 20, 2, 'aa89ad', 201);
+    fg.rect(317, gate, 20, 1, 'd2acc5', 201);
+    for (const gx of [319,332]) {
+      fg.rect(gx-1, 85, 4, 2, 'b69b79', 201);
+      for (const y of [92,102,112]) {
+        fg.rect(gx, y, 2, 2, '746a66', 201); fg.dot(gx, y, 'd7b988', 201);
+      }
+    }
+    // A head of limestone feeds the little cascade from the pool's own intake.
+    const outlet = {x:267,y:148}, anchor = {x:269,y:148,color:color('b8b5a1')}, fall=[];
+    for (let gx=268; gx<=282; gx++) {
+      const crest=149+Math.floor((gx-268)*.54);
+      for(let y=crest; y<=heights[gx]; y++) {
+        const ridge=(y+Math.floor(gx*.3))%5===0;
+        fg.dot(gx,y, y===crest?'a8ac93':ridge?'737d74':'8d9485',178);
+      }
+    }
+    fg.rect(268,149,4,1,'909584',178);
+    fg.dot(anchor.x,anchor.y,anchor.color,28);
+    for (let y=outlet.y; y<waterline; y++) {
+      fg.dot(outlet.x,y,y%4===0?'c4ece0':'89d0c3',2);
+      fall.push(y*W+outlet.x);
+    }
+    return {anchor,outlet,intake:{x:242,y:waterline+2},fall};
+  }
+
+  // All planes use world pixels. Both cloud decks repeat horizontally and use
+  // the same offsets for their image and their transmitted light.
+  class Atmosphere {
+    constructor(layers, width, height) {
+      this.layers = layers;
+      this.width = width;
+      this.shade = [layers.far, layers.near].map(plane => {
+        const sums = new Uint16Array(width);
+        for (let i = 0; i < plane.length; i++) if (plane[i]) sums[i % width]++;
+        return Uint8Array.from(sums, n => Math.min(18, Math.round(n * 232 / height)));
+      });
+    }
+    advance(tick) {
+      const far = Math.floor(tick / 24) % this.width, near = Math.floor(tick / 8) % this.width;
+      if (far === this.far && near === this.near) return false;
+      this.far = far; this.near = near;
+      return true;
+    }
+    sunlight(x, daylight) {
+      const w = this.width;
+      return daylight - Math.round(this.shade[0][(x + w - this.far) % w] * .45 +
+        this.shade[1][(x + w - this.near) % w] * .8);
+    }
+    draw(pixels, weather) {
+      if (this.drawnFar === this.far && this.drawnNear === this.near && this.weather === weather) return;
+      this.drawnFar = this.far; this.drawnNear = this.near; this.weather = weather;
+      const {sky, far, near, land} = this.layers, w = this.width;
+      const tones = weather === 'clear' ? null : new Map();
+      const snow = weather === 'snow';
+      for (let row = 0; row < pixels.length; row += w) {
+        let f = (w - this.far) % w, n = (w - this.near) % w;
+        for (let x = 0; x < w; x++) {
+          const i = row + x, c = land[i] || near[row+n] || far[row+f] || sky[i];
+          if (tones && !tones.has(c)) tones.set(c, mix(c, snow ? 'd5e0e6' : '617a86', snow ? .36 : .48));
+          pixels[i] = tones ? tones.get(c) : c;
+          if (++f === w) f = 0;
+          if (++n === w) n = 0;
+        }
+      }
+    }
+  }
   function generate(preset='valley',width=W,height=H,seed) {
     const palette=biomes[preset]||biomes.valley;
-    const defaultSeed=preset==='hanging'?1729:preset==='frost'?985:preset==='volcanic'?738:512;
+    const defaultSeed=preset==='nursery'?621:preset==='hanging'?1729:preset==='frost'?985:preset==='volcanic'?738:512;
     const seedNumber=seed===undefined?defaultSeed:seed;
     if(!Number.isInteger(seedNumber)||seedNumber<0||seedNumber>0xffffffff)throw new Error('世界种子必须是 0 至 4294967295 之间的整数');
     const variation=seedNumber===defaultSeed?0:(seedNumber||1);
     const rng=random(seedNumber);
-    const skyPixels=new Uint32Array(W*H);
+    const layers = {}, planes = {};
+    for (const name of ['sky','far','near','land']) {
+      layers[name] = new Uint32Array(W*H);
+      planes[name] = surface(layers[name], null, name === 'far' || name === 'near');
+    }
     const sourceColors=new Uint32Array(W*H), sourceCells=new Uint8Array(W*H);
-    const bg=surface(skyPixels), fg=surface(sourceColors,sourceCells);
+    const fg=surface(sourceColors,sourceCells), plantings=[];
     let spring;
     const supportPoints=[];
     if(preset==='empty') {
-      for(let y=0;y<H;y++)bg.span(0,W-1,y,mix(palette.sky[0],palette.sky[2],y/H));
+      for(let y=0;y<H;y++)planes.sky.span(0,W-1,y,mix(palette.sky[0],palette.sky[2],y/H));
     } else if(preset==='hanging') {
-      spring=floatingScene(bg,fg,rng,variation,supportPoints);
+      spring=floatingScene(planes,fg,rng,variation,supportPoints);
+    } else if(preset==='nursery') {
+      spring=nursery(planes,fg,rng,variation,plantings);
     } else {
-      skyAndMountains(bg,palette,rng,variation);
-      earth(bg,fg,sourceColors,sourceCells,palette,preset,rng,variation);
+      skyAndMountains(planes,palette,rng,variation);
+      earth(planes.land,fg,sourceColors,sourceCells,palette,preset,rng,variation);
     }
     const background=document.createElement('canvas');
     background.width=width; background.height=height;
@@ -681,13 +852,16 @@
     const data=context.createImageData(width,height);
     const rgba=new Uint32Array(data.data.buffer);
     let cells=sourceCells, colors=sourceColors;
-    if(width===W && height===H)rgba.set(skyPixels);
-    else {
+    let skyLayers = layers;
+    if(width!==W || height!==H) {
+      skyLayers = {};
+      for (const key of Object.keys(layers)) skyLayers[key] = new Uint32Array(width*height);
       cells=new Uint8Array(width*height); colors=new Uint32Array(width*height);
       const sourceFall=new Set(spring?.fall),fall=[];
       for(let y=0;y<height;y++)for(let x=0;x<width;x++){
         const from=Math.floor(y*H/height)*W+Math.floor(x*W/width), to=y*width+x;
-        rgba[to]=skyPixels[from];cells[to]=sourceCells[from];colors[to]=sourceColors[from];
+        for (const key of ['sky','far','near','land']) skyLayers[key][to] = layers[key][from];
+        cells[to]=sourceCells[from];colors[to]=sourceColors[from];
         if(sourceFall.has(from))fall.push(to);
       }
       if(spring){
@@ -696,6 +870,7 @@
         spring=anchorIndex<0?undefined:{anchor:{x:anchorIndex%width,y:Math.floor(anchorIndex/width),color:spring.anchor.color},outlet:scale(spring.outlet),intake:scale(spring.intake),fall};
       }
     }
+    for (let i = 0; i < rgba.length; i++) rgba[i] = skyLayers.land[i] || skyLayers.near[i] || skyLayers.far[i] || skyLayers.sky[i];
     context.putImageData(data,0,0);
     // Build visible wall masonry in the canonical grid, then sample it exactly
     // like the terrain. The native coordinates are also used to migrate old,
@@ -769,8 +944,14 @@
       if(!marks.has(wall.core)||from===wall.core)marks.set(wall.core,{index:i,id:201,color:wall.color});
     }
     const supportAnchors=[...marks.values()];
-    return {background,cells,colors,seed:seedNumber,spring,supportAnchors,legacyWallSites,
+    return {background,skyLayers,cells,colors,seed:seedNumber,spring,supportAnchors,legacyWallSites,
+      nursery: preset === 'nursery' ? {
+        bed: {x: Math.floor(130*width/W), y: Math.floor(138*height/H)},
+        gate: {left:Math.ceil(317*width/W), right:Math.ceil(337*width/W)-1,
+          top:Math.ceil(120*height/H), bottom:Math.ceil(122*height/H)-1},
+      } : null,
+      plantings:plantings.map(p => ({x:Math.floor(p.x*width/W),y:Math.floor(p.y*height/H),brush:p.brush})),
       ambientTemperature:preset==='frost'?-30:preset==='volcanic'?45:20};
   }
-  window.MatterLandscape={generate};
+  window.MatterLandscape={generate,Atmosphere};
 })();

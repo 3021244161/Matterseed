@@ -59,6 +59,7 @@ class WorldBehavior(unittest.TestCase):
 
     def deposit(self, material, x, y):
         self.ui.click(f'[data-material="{material}"]')
+        browser_checks.scatter_grains(self.pg)
         self.ui.point(x, y)
 
     def stroke(self, x1, y1, x2, y2):
@@ -176,6 +177,7 @@ class WorldBehavior(unittest.TestCase):
         initial=self.export()
         surface=min(y for y in range(150,220) if initial[y*416+196]==2)
         self.ui.click('[data-material="113"]')
+        browser_checks.scatter_grains(self.pg)
         for _ in range(50):
             self.ui.point(196,156)
             self.steps(5)
@@ -412,6 +414,7 @@ class WorldBehavior(unittest.TestCase):
             material={"seeds":113,"wood":5,"ice":10}[kind]
             self.pg.locator("#brush-size").fill("1")
             self.ui.click(f'[data-material="{material}"]')
+            if kind=="seeds": browser_checks.scatter_grains(self.pg)
             length=38 if kind=="seeds" else 8
             self.stroke(200-length,waterline-2,200+length,waterline-2)
             self.ui.click('[data-tool="erase"]')

@@ -474,7 +474,8 @@
         // Damp earth and unfired clay can keep a short steep slope under
         // compression. A side wall or an overhead tile supplies no tension:
         // the straight-down move above always wins in an unsupported column.
-        const drop = id === 22 ? 2 : id === 4 || id === 37 ? (e.moisture[index] >= 65 ? 2 : 1) : 1;
+        const profile = e.materialProperties[id], damp = e.moisture[index] >= 65;
+        const drop = damp ? profile.wetDrop : profile.dryDrop;
         for (let direction = first, k = 0; k < 2; k++, direction = -direction) {
           if (x + direction < 0 || x + direction >= w) continue;
           const lateral = index + direction;
@@ -489,6 +490,13 @@
             }
             if (!steep) continue;
             this.kineticSwap(index, lateral + w);
+            return true;
+          }
+          if (!damp && profile.surfaceRun > 1 && cells[below] === id && !cells[lateral] &&
+              cells[lateral+w] === id && x + direction * 2 >= 0 && x + direction * 2 < w &&
+              !cells[lateral+direction] && !cells[lateral+direction+w] &&
+              this.kineticInto(id, lateral) && this.kineticInto(id, lateral+direction+w)) {
+            this.kineticSwap(index, lateral);
             return true;
           }
         }

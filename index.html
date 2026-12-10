@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#101116">
-  <meta name="application-version" content="1.3.4">
+  <meta name="application-version" content="1.4.0">
   <title>Matterseed 万物之种 · 沙盒工作台</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="assets/icons.js"></script>
@@ -19,6 +19,7 @@
   <script defer src="support.js"></script>
   <script defer src="foliage.js"></script>
   <script defer src="thermal.js"></script>
+  <script defer src="plant-species.js"></script>
   <script defer src="botany.js"></script>
   <script defer src="geology.js"></script>
   <script defer src="engine.js"></script>
@@ -59,7 +60,7 @@
       <div class="workspace">
         <section class="world-panel panel" id="world-panel" aria-label="世界模拟">
           <div class="world-toolbar">
-            <div class="world-identity"><i data-icon="map"></i><strong id="world-name">浮光群岛</strong><span class="run-state" id="run-state"><b></b>运行中</span></div>
+            <div class="world-identity"><i data-icon="map"></i><strong id="world-name">溪岸花圃</strong><span class="run-state" id="run-state"><b></b>运行中</span></div>
             <div class="play-controls">
               <button id="capture-scene" class="capture-button" title="记录现场（F8）" aria-label="记录现场"><i data-icon="camera"></i><span>记录现场</span></button>
               <button id="undo" class="icon-button" title="撤销（Ctrl+Z）" aria-label="撤销"><i data-icon="rotate-ccw"></i></button>
@@ -74,6 +75,7 @@
           <div class="viewport" id="viewport">
             <canvas width="416" height="232" id="world" tabindex="0" aria-label="可绘制世界。方向键移动笔刷，回车放置元素。"></canvas>
             <div class="brush-cursor" id="brush-cursor"></div>
+            <div id="plant-sites" aria-hidden="true"></div>
             <div class="world-hud"><span class="reticle"></span><span id="world-coords">416 × 232</span></div>
             <div class="field-hud"><label><span>视图</span><select id="field-mode" aria-label="物理场显示"><option value="both">热圈＋光圈</option><option value="heat">只看热圈</option><option value="light">只看光圈</option><option value="material">材质原色</option></select></label>
               <div id="heat-scale" aria-label="温度色标，单位摄氏度"><i></i><div><span>−30</span><span>20</span><span>100</span><span>235</span><span>600</span><span>1200+ °C</span></div></div>
@@ -82,8 +84,14 @@
             <label class="quick-palette"><span>放置</span><select id="quick-pick" aria-label="全屏选材"></select></label>
             <button id="mission-hud" class="mission-hud" title="查看当前目标" hidden></button>
           </div>
+          <div id="nursery-actions" class="nursery-actions" role="group" aria-label="溪岸实验" hidden>
+            <span>溪岸实验</span>
+            <button data-nursery="flowers" title="在左岸空着的床位播下花种">沿岸播花</button>
+            <button data-nursery="butterfly" title="把一只斑纹蝶放到花床附近">放飞斑纹蝶</button>
+            <button data-nursery="gate" title="抽出右岸石斗下方的紫色托板">抽开石闸</button>
+          </div>
           <div class="tools">
-            <div class="tool-group"><div class="control-label">绘制工具<label id="layer-tools" hidden>擦除图层 <select id="erase-layer" aria-label="擦除图层"><option value="auto">最上层</option><option value="matter">地形与流体</option><option value="plants">植被</option><option value="objects">动物与设施</option></select></label></div><div class="tool-list" id="tools"></div></div>
+            <div class="tool-group"><div class="control-label">绘制工具<label id="layer-tools" hidden>擦除图层 <select id="erase-layer" aria-label="擦除图层"><option value="auto">最上层</option><option value="matter">地形与流体</option><option value="plants">植被</option><option value="objects">动物与设施</option></select></label><label id="plant-tools" hidden>种植 <select id="sowing-mode" aria-label="种植方式"><option value="sow">沿床播种</option><option value="scatter">散撒种粒</option></select></label></div><div class="tool-list" id="tools"></div></div>
             <div class="brush-group"><div class="control-label"><label for="brush-size">笔刷大小</label><output id="brush-value" for="brush-size">5 px</output></div>
               <div class="brush-controls"><button id="brush-smaller" class="mini" aria-label="减小笔刷"><i data-icon="minus"></i></button><input id="brush-size" type="range" min="1" max="20" value="5"><button id="brush-larger" class="mini" aria-label="增大笔刷"><i data-icon="plus"></i></button></div>
             </div>

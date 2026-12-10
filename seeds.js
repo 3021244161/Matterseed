@@ -3,6 +3,7 @@
   'use strict';
   const FORMAT = 'matterseed.world';
   const BIOMES = Object.freeze({
+    nursery: '溪岸花圃',
     valley: '翡翠山谷',
     hanging: '浮光群岛',
     frost: '霜松湖岸',

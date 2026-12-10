@@ -33,6 +33,13 @@ def construction_material(page):
     return 176 if game_version(page)>=(1,3,3) else 3
 
 
+def scatter_grains(page):
+    """Physical air-drop, burial and flotation trials require loose grains."""
+    mode = page.locator("#sowing-mode")
+    if mode.is_visible():
+        mode.select_option("scatter")
+
+
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -358,7 +365,7 @@ class BrowserAcceptance(unittest.TestCase):
         self.assertTrue({"desiccate","earthmelt"}<=set(saved["discoveries"]))
         self.assertEqual(saved["engine"]["version"],4)
         self.assertTrue(saved["engine"]["fields"])
-        self.navigate("sandbox");self.click('[data-material="38"]');self.point(250,40)
+        self.navigate("sandbox");self.click('[data-material="38"]');scatter_grains(self.pg);self.point(250,40)
         immediate=self.snapshot()
         cells=decode_cells(immediate["engine"])
         self.assertIn(7,cells)
@@ -449,7 +456,7 @@ class BrowserAcceptance(unittest.TestCase):
     def test_15_deep_burial_in_a_played_world_tracks_parent_material(self):
         self.new("sandbox","empty","Sediment")
         self.click('[data-material="5"]');self.point(150,230)
-        self.click('[data-material="39"]');self.point(190,230)
+        self.click('[data-material="39"]');scatter_grains(self.pg);self.point(190,230)
         self.click('[data-material="37"]')
         for x in [142,147,152,157,182,187,192,197]:
             for y in [230,225,221,217,214]:

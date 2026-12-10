@@ -138,7 +138,7 @@
         }
         return best;
       };
-      const left=bank(.27),right=bank(.76);
+      const left=bank(this.engine.nursery ? .86 : .27),right=bank(this.engine.nursery ? .37 : .76);
       if(!left&&!right)return;
       const [x,y]=left||right,[u,v]=right||left;
       this.spawn('grazer',x,y);
@@ -188,11 +188,11 @@
       if(type==='fish')Object.assign(a,window.MatterAquatic.spawn(this.read(x,y)));
       this.agents.push(a); return a;
     }
-    canPaint(id,tool='brush'){return this.budget===null||tool!=='brush'||id===0||this.budget>0;}
+    canPaint(id,tool='brush'){return this.budget===null||(tool!=='brush'&&tool!=='sow')||id===0||this.budget>0;}
     charge(count){if(this.budget!==null)this.budget=Math.max(0,this.budget-count);}
     paint(x,y,radius,id,tool='brush'){
       if(!this.canPaint(id,tool))return fail('物资已用尽，观察新反应可获得补给');
-      const paid=this.budget!==null&&tool==='brush'&&id!==0;
+      const paid=this.budget!==null&&(tool==='brush'||tool==='sow')&&id!==0;
       const changed=this.engine.paint(x,y,radius,id,tool,paid?this.budget:Infinity)||0;
       if(!changed && this.engine.paintBlocked)return fail(this.engine.paintBlocked);
       if(paid)this.charge(changed);
@@ -330,18 +330,43 @@
       }
       this.turn(a);
     }
+    openFlight(x,y) {
+      if (!this.inside(x,y)) return false;
+      const id = this.read(x,y);
+      return !id || this.engine.materialProperties[id].transport === 'gas' || window.MatterFoliage.isLeaf(id);
+    }
+    flowerInReach(a,x,y) {
+      if (this.engine.materialProperties[this.read(x,y)].transport === 'liquid') return false;
+      const dx = x-a.x, dy = y-a.y, length = Math.max(Math.abs(dx),Math.abs(dy));
+      let lastX = a.x, lastY = a.y;
+      for (let k=1; k<=length; k++) {
+        const cx = a.x+Math.round(dx*k/length), cy = a.y+Math.round(dy*k/length);
+        if (cx!==lastX && cy!==lastY && !this.openFlight(cx,lastY) && !this.openFlight(lastX,cy)) return false;
+        if (k<length && !this.openFlight(cx,cy)) return false;
+        lastX=cx; lastY=cy;
+      }
+      return true;
+    }
+    meadowHeight(a,x) {
+      for (let y=Math.max(0,a.y-3); y<Math.min(this.height,a.y+a.genes.sight*2); y++) {
+        const id = this.read(x,y);
+        if (id && this.engine.materialProperties[id].transport !== 'gas') return Math.max(0,y-4);
+      }
+      return Math.min(this.height-1, a.y+2);
+    }
     food(a){
       const diet=a.type==='pollinator'?nectar:foods;
       return this.nearest(a.x,a.y,a.genes.sight,(id,x,y)=>{
         const i=x+y*this.width;
-        return diet.has(this.engine.foliage.plantAt(i)||id)&&(a.type==='pollinator'?!this.nectarSites.has(i):y>=a.y-5&&y<=a.y+2);
+        return diet.has(this.engine.foliage.plantAt(i)||id)&&(a.type==='pollinator'?
+          !this.nectarSites.has(window.MatterBotany.flowerSite(this.engine,i)) && this.flowerInReach(a,x,y):y>=a.y-5&&y<=a.y+2);
       });
     }
     feed(a,pos) {
       const [x,y]=pos;
       if(a.type==='pollinator'){
         const bed=this.nearest(x,y,5,(id,px,py)=>ground.has(id)&&this.free(px,py-1));
-        this.nectarSites.set(x+y*this.width,this.tick+96);
+        this.nectarSites.set(window.MatterBotany.flowerSite(this.engine,x+y*this.width),this.tick+96);
         if(this.engine.rules.growth>0&&bed&&this.write(bed[0],bed[1]-1,7))this.counters.pollinated++;
       }else if(!this.engine.foliage.consume(x+y*this.width))this.write(x,y,0);
       a.energy=Math.min(140,a.energy+23);this.counters.fed++;
@@ -381,7 +406,7 @@
       }else if(a.type==='pollinator'){
         if(!target && this.random()<.10)this.turn(a);
         const tx=target?target[0]:a.x+a.heading;
-        const ty=target?target[1]:a.y+Math.sign(this.height*.56-a.y)+(Math.floor(this.random()*3)-1);
+        const ty=target?target[1]:a.y+Math.sign(this.meadowHeight(a,clamp(tx,0,this.width-1))-a.y)+(Math.floor(this.random()*3)-1);
         this.moveAir(a,tx,ty);
       }else{
         if(!target && this.random()<.10)this.turn(a);

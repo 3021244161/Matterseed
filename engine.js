@@ -269,7 +269,10 @@
       this.frame = this.ctx.getImageData(0, 0, this.width, this.height);
       this.pixels = new Uint32Array(this.frame.data.buffer, this.frame.data.byteOffset, size);
       this.backdrop = this.pixels.slice();
+      this.atmosphere = scene.skyLayers ? new window.MatterLandscape.Atmosphere(scene.skyLayers, this.width, this.height) : null;
+      this.nursery = scene.nursery || null;
       this.cells = new Uint8Array(scene.cells);
+      this.seedBeds = new Set();
       this.materialProperties = materialProperties;
       Object.assign(this, physics.allocate(this.cells, materialProperties));
       this.colors = new Uint32Array(scene.colors);
@@ -318,6 +321,7 @@
       this.geology = new window.MatterGeology.Solver(this);
       this.oilWeathered=0;
       this.pollution=new window.MatterPollution.Field(this);
+      for (const p of scene.plantings || []) this.paint(p.x, p.y, 0, p.brush, 'sow');
       this.render();
     }
 
@@ -383,6 +387,7 @@
       this.foliage.beforeWrite(i,id);
       const old = this.cells[i], previousBurial=this.burialAge[i],previousOrigin=this.organicOrigin[i]||
         (old===SEED?window.MatterGeology.originOf(this.plantKind[i]):0);
+      this.seedBeds.delete(i);
       this.cells[i] = id;
       physics.resetParticle(this, i, id, old);
       this.oilResidue[i]=newOil;
@@ -479,6 +484,7 @@
       y = Math.round(y);
       radius = Math.max(0, Math.min(64, Number(radius) || 0));
       if (!Number.isFinite(x + y) || !elements[id] || !(maxChanges > 0)) return 0;
+      if (tool === 'sow') return window.MatterBotany.plant(this, x, y, radius, id, maxChanges);
       let changed = 0;
       const x0 = Math.max(0, Math.ceil(x - radius)), x1 = Math.min(this.width - 1, Math.floor(x + radius));
       const y0 = Math.max(0, Math.ceil(y - radius)), y1 = Math.min(this.height - 1, Math.floor(y + radius));
@@ -559,6 +565,8 @@
     }
 
     swap(from, to) {
+      this.seedBeds.delete(from);
+      this.seedBeds.delete(to);
       this.foliage.beforeSwap(from,to);
       const cells = this.cells, colors = this.colors, life = this.life, created = this.created;
       const id = cells[to], color = colors[to], time = life[to], made = created[to];
@@ -653,6 +661,7 @@
         id === SNOW && this.tick % 2) return;
       if (isLoose(id) || isLiquid(id)) {
         if (this.rules.gravity === 0 || !this.materialProperties[id].gravity || (this.rules.gravity === .5 && this.tick % 2)) return;
+        if (this.seedBeds.size && window.MatterBotany.holdsSeed(this, i)) return;
         if(isLiquid(id) && this.support.displacement.advanceSplash(i))return;
         if (this.flow(i, id, side)) {
           if (this.rules.gravity === 2) this.flow(this.lastMoved, id, side);
@@ -733,9 +742,14 @@
 
     render() {
       const w = this.width, phase = Math.floor(this.tick / 4);
-      if (!this.frameDirty && this.lastPhase === phase) return;
+      if (!this.frameDirty && this.lastPhase === phase && this.lastWeather === this.rules.weather) return;
       this.lastPhase = phase;
+      this.lastWeather = this.rules.weather;
       this.frameDirty = false;
+      if (this.atmosphere) {
+        this.atmosphere.advance(this.tick);
+        this.atmosphere.draw(this.backdrop, this.rules.weather);
+      }
       this.pixels.set(this.backdrop);
       const flares = [];
       for (let i = 0; i < this.cells.length; i++) {
@@ -810,7 +824,8 @@
       for(let i=0;i<this.cells.length;i++)if(this.burialAge[i]||this.organicOrigin[i])geologyFields.push([i,this.burialAge[i],this.organicOrigin[i]]);
       const oilFields=[];
       for(let i=0;i<this.cells.length;i++)if(this.oilResidue[i] !== (this.cells[i]===11?100:0))oilFields.push([i,this.oilResidue[i]]);
-      return {version: 4, rockMotion:1, ...(this.forestAshRemainder ? {forestAshRemainder:this.forestAshRemainder} : {}), oilFields,oilWeathered:this.oilWeathered,fields:physics.encode(this), geologyFields, foliage:this.foliage.snapshot(), width: this.width, height: this.height, tick: this.tick,
+      const planting = window.MatterBotany.checkpoint(this);
+      return {version: 4, rockMotion:1, ...(planting ? {planting} : {}), ...(this.forestAshRemainder ? {forestAshRemainder:this.forestAshRemainder} : {}), oilFields,oilWeathered:this.oilWeathered,fields:physics.encode(this), geologyFields, foliage:this.foliage.snapshot(), width: this.width, height: this.height, tick: this.tick,
         seed: this.randomState, rules: {...this.rules}, lastGrowth: this.lastGrowth, data: base64(Uint8Array.from(bytes))};
     }
 
@@ -862,6 +877,7 @@
       }
       if(snapshot.version>=3 && !Array.isArray(snapshot.foliage))throw new Error('存档缺少植被层');
       const restoredFoliage=this.foliage.decode(snapshot.version>=3?snapshot.foliage:undefined,cells);
+      const beds = window.MatterBotany.restorePlanting(snapshot.planting, cells, restoredFields, restoredFoliage);
       if(snapshot.version===4){
         if(!Array.isArray(snapshot.oilFields) || snapshot.oilFields.length>size || !Number.isSafeInteger(snapshot.oilWeathered) || snapshot.oilWeathered<0)throw new Error('油污记录无效');
         let previous=-1;
@@ -885,6 +901,7 @@
         }
       }
       this.cells = cells; this.colors = colors; this.life = life; this.active = active; this.created = created;
+      this.seedBeds = beds;
       Object.assign(this,restoredFields);
       this.foliage.layers=restoredFoliage;
       this.tick = snapshot.tick >>> 0;

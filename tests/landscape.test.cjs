@@ -13,7 +13,7 @@ require('../landscape.js');
 const {generate}=window.MatterLandscape;
 
 test('terrain, editable colors and background art reproduce the world seed at both grid sizes',()=>{
-  for(const [biome,seed] of [['hanging',1729],['valley',512],['frost',985],['volcanic',738],['empty',512]]){
+  for(const [biome,seed] of [['nursery',621],['hanging',1729],['valley',512],['frost',985],['volcanic',738],['empty',512]]){
     const a=generate(biome),b=generate(biome,416,232,seed);
     assert.equal(a.seed,seed);assert.deepEqual(a.cells,b.cells);assert.deepEqual(a.colors,b.colors);
     assert.deepEqual(a.background.pixels,b.background.pixels);

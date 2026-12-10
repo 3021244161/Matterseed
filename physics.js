@@ -41,6 +41,11 @@
         gravity: !gas && id !== 201,
         fixed: id === 201,
         transport: gas ? 'gas' : fluid ? 'liquid' : phase === 1 ? 'grain' : 'cohesive',
+        // A loose fine grain can roll across one exposed grain before falling.
+        // Damp earth needs a taller free face before a slope gives way.
+        surfaceRun: id === 1 || id === 135 ? 2 : 1,
+        dryDrop: id === 22 ? 2 : 1,
+        wetDrop: has([4, 22, 37], id) ? 2 : 1,
         viscosity: !fluid ? 0 : id === 9 ? 0.87 : id === 15 ? 0.92 : oil ? 0.4 : water ? 0.06 : 0.57,
         spawnTemperature,
         // World-field deltas already on disk use 1300 for material 34.
@@ -184,6 +189,7 @@
       corrosion: new Uint8Array(n),
       growthAge: new Uint16Array(n),
       plantKind: new Uint8Array(n),
+      shootNode: new Uint16Array(n),
       plantStress: new Uint8Array(n),
       burialAge: new Uint16Array(n),
       organicOrigin: new Uint8Array(n),
@@ -204,6 +210,7 @@
     e.incidentLight = new Uint8Array(e.cells.length);
     e.lightFronts = Array.from({ length: 101 }, () => []);
     e.lightDirty = new Uint8Array(e.width).fill(1);
+    e.columnDaylight = new Uint8Array(e.width);
     e.magnets = new Set();
     e.iron = new Set();
     e.magneticDistance = null;
@@ -220,7 +227,7 @@
     const p = e.materialProperties[id];
     e.temperature[i] = p.spawnTemperature;
     e.moisture[i] = p.initialMoisture;
-    e.burning[i] = e.charge[i] = e.corrosion[i] = e.growthAge[i] = e.plantKind[i] = e.plantStress[i] = 0;
+    e.burning[i] = e.charge[i] = e.corrosion[i] = e.growthAge[i] = e.plantKind[i] = e.plantStress[i] = e.shootNode[i] = 0;
     e.burialAge[i] = 0;
     e.organicOrigin[i] = 0;
     e.lightDirty[i % e.width] = 1;
@@ -238,6 +245,7 @@
     'corrosion',
     'growthAge',
     'plantKind',
+    'shootNode',
     'plantStress',
     'burialAge',
     'organicOrigin',
@@ -267,11 +275,14 @@
   function updateLight(e) {
     let changed = false;
     const { cells, light, width, materialProperties: props } = e;
+    const daylight = e.rules.weather === 'rain' ? 60 : e.rules.weather === 'snow' ? 78 : 100;
+    e.atmosphere?.advance(e.tick);
     for (let x = 0; x < width; x++) {
-      if (!e.lightDirty[x]) continue;
+      let incident = e.atmosphere ? e.atmosphere.sunlight(x, daylight) : daylight;
+      if (!e.lightDirty[x] && e.columnDaylight[x] === incident) continue;
       changed = true;
+      e.columnDaylight[x] = incident;
       e.lightDirty[x] = 0;
-      let incident = 100;
       for (let i = x; i < cells.length; i += width) {
         const p = props[cells[i]];
         e.skyLight[i] = incident;

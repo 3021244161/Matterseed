@@ -5,7 +5,7 @@
   const leaves = new Set([8, 38, 106, 111, 114, 116, 118, 120, 121, 122, 124, 126]);
   const water = new Set([2, 35, 36, 146]);
   const isLeaf = (id) => leaves.has(id);
-  const fields = [
+  const savedFields = [
     'life',
     'created',
     'temperature',
@@ -20,6 +20,7 @@
     'organicOrigin',
     'oilResidue',
   ];
+  const fields = [...savedFields, 'shootNode'];
   const limits = [
     [0, 255],
     [0, 1],
@@ -191,6 +192,7 @@
       const e = this.e,
         leaf = this.layers.get(i);
       if (leaf && isLeaf(leaf.id)) {
+        if (leaf.id !== id) leaf.shootNode = 0;
         leaf.id = id;
         leaf.color = e.color(id);
         leaf.created = 1;
@@ -200,6 +202,7 @@
       }
       if (!isLeaf(e.cells[i])) return false;
       const state = this.record(i);
+      if (state.id !== id) state.shootNode = 0;
       state.id = id;
       state.color = e.color(id);
       state.created = 1;
@@ -218,6 +221,7 @@
       if (!isLeaf(leaf.id)) return false;
       leaf.organicOrigin ||= window.MatterGeology?.originOf(leaf.id) || 0;
       leaf.id = 40;
+      leaf.shootNode = 0;
       leaf.color = e.color(40);
       leaf.burning = 0;
       leaf.growthAge = 0;
@@ -292,6 +296,7 @@
           continue;
         }
         leaf.id = 16;
+        leaf.shootNode = 0;
         leaf.color = e.color(16);
         leaf.growthAge = 0;
         leaf.plantKind = 0;
@@ -335,7 +340,7 @@
     snapshot() {
       return [...this.layers.entries()]
         .sort((a, b) => a[0] - b[0])
-        .map(([index, leaf]) => [index, leaf.id, leaf.color, ...fields.map((key) => leaf[key])]);
+        .map(([index, leaf]) => [index, leaf.id, leaf.color, ...savedFields.map(key => leaf[key])]);
     }
     decode(rows, cells) {
       const out = new Map();
@@ -347,7 +352,7 @@
       for (const row of rows) {
         if (
           !Array.isArray(row) ||
-          (row.length !== 13 && row.length !== 15 && row.length !== 3 + fields.length) ||
+          ![13,15,3 + savedFields.length].includes(row.length) ||
           !row.every(Number.isInteger)
         )
           bad();
@@ -363,11 +368,11 @@
           color > 0xffffffff
         )
           bad();
-        const leaf = { id, color };
-        for (let k = 0; k < fields.length; k++) {
+        const leaf = { id, color, shootNode:0 };
+        for (let k = 0; k < savedFields.length; k++) {
           const v = row[k + 3] ?? 0;
           if (v < limits[k][0] || v > limits[k][1]) bad();
-          leaf[fields[k]] = v;
+          leaf[savedFields[k]] = v;
         }
         if (leaf.plantKind && !window.MatterBotany.isCrop(leaf.plantKind)) bad();
         out.set(i, leaf);
